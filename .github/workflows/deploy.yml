@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/israeli_cms_beta'
     runs-on: ubuntu-latest
     container:
       image: curlimages/curl:8.10.1
