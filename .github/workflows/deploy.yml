@@ -1,0 +1,35 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    container:
+      image: curlimages/curl:8.10.1
+
+    env:
+      JENKINS_JOB_NAME: Web2
+      APP: cs-contest
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+
+    steps:
+      - name: Trigger Jenkins deployment
+        run: |
+          if [ -z "$DEPLOY_TOKEN" ]; then
+            echo "DEPLOY_TOKEN is missing or empty"
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error --max-time 15 \
+            -X POST "https://support.esc.biu.ac.il/hooks/git" \
+            -H "X-Auth-Token: $DEPLOY_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{\"job\":\"$JENKINS_JOB_NAME\",\"app\":\"$APP\"}"
