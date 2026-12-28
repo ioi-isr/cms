@@ -211,8 +211,6 @@
 {% if overview_start_date %}{% set _ = detail_params.append('start_date=' ~ overview_start_date.strftime('%Y-%m-%d')) %}{% endif %}
 {% if overview_end_date %}{% set _ = detail_params.append('end_date=' ~ overview_end_date.strftime('%Y-%m-%d')) %}{% endif %}
 {% if overview_td_types %}{% set _ = detail_params.append('training_day_types=' ~ (overview_td_types | join(',') | urlencode)) %}{% endif %}
-{% if overview_peer_tags %}{% set _ = detail_params.append('student_tags=' ~ (overview_peer_tags | join(',') | urlencode)) %}{% endif %}
-{% if overview_peer_tags %}{% set _ = detail_params.append('student_tags_mode=' ~ overview_peer_tags_mode) %}{% endif %}
 
 <div class="level mb-3">
   <div class="level-left">
