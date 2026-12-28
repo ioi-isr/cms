@@ -535,7 +535,7 @@
                   title="{{ stats.strictly_higher }} strictly higher, {{ stats.tied_count }} tied{% if not stats.student_in_cohort %} (student outside selected peer group){% endif %}">
               {% if not stats.student_in_cohort %}~{% endif %}#{{ stats.rank }}
             </span>
-            <span class="has-text-grey is-size-7">/ {{ stats.cohort_size }}</span>
+            <span class="has-text-grey is-size-7">/ {{ stats.rank_denom }}</span>
             {% if stats.tied_count > 1 %}
             <div class="is-size-7 has-text-grey">tied ({{ stats.tied_count }})</div>
             {% endif %}
@@ -608,7 +608,7 @@
               {% set tstats = task.stats %}
               {% set tip -%}
                 {{ task.name }}: {{ "%.1f"|format(task.score) | replace('.0', '') if task.score is not none else '—' }} / {{ "%.0f"|format(task.max_score) }}
-                {%- if tstats %} | Rank #{{ tstats.rank }}/{{ tstats.cohort_size }} | &ge; {{ tstats.higher_or_equal }}/{{ tstats.cohort_size }} | Med {{ "%.1f"|format(tstats.median) | replace('.0', '') }}, Avg {{ "%.1f"|format(tstats.mean) | replace('.0', '') }}, Max {{ "%.0f"|format(tstats.max) }}{% endif -%}
+                {%- if tstats %} | Rank {% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }} | &ge; {{ tstats.higher_or_equal }}/{{ tstats.cohort_size }} | Med {{ "%.1f"|format(tstats.median) | replace('.0', '') }}, Avg {{ "%.1f"|format(tstats.mean) | replace('.0', '') }}, Max {{ "%.0f"|format(tstats.max) }}{% endif -%}
               {%- endset %}
               <button type="button"
                       class="so-task-chip"
@@ -628,7 +628,7 @@
                 {% if tstats %}
                 <span class="so-task-chip-meta">
                   <span data-task-stat="higher_eq">&ge;{{ tstats.higher_or_equal }}/{{ tstats.cohort_size }}</span>
-                  <span data-task-stat="rank">#{{ tstats.rank }}/{{ tstats.cohort_size }}</span>
+                  <span data-task-stat="rank">{% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }}</span>
                   <span data-task-stat="cohort">med {{ "%.0f"|format(tstats.median) }}</span>
                   <span data-task-stat="z_score" class="is-hidden">{{ "%+.1f"|format(tstats.z_score) }}&sigma;</span>
                 </span>

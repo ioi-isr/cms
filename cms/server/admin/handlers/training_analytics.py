@@ -385,6 +385,7 @@ def _compute_score_stats(
 
     return {
         "rank": rank,
+        "rank_denom": denom,
         "cohort_size": cohort_size,
         "student_in_cohort": student_in_cohort,
         "strictly_higher": strictly_higher,
@@ -693,17 +694,17 @@ def _build_student_overview_summary(rows: list[dict]) -> dict:
         summary["avg_rank"] = sum(ranks) / ranked_days
         summary["median_rank"] = _median(ranks)
         summary["avg_cohort_size"] = (
-            sum(r["total_stats"]["cohort_size"] for r in ranked_rows) / ranked_days
+            sum(r["total_stats"]["rank_denom"] for r in ranked_rows) / ranked_days
         )
         summary["avg_top_pct"] = (
             sum(r["total_stats"]["top_pct"] for r in ranked_rows) / ranked_days
         )
         best_row = min(
             ranked_rows,
-            key=lambda r: (r["total_stats"]["rank"], -r["total_stats"]["cohort_size"]),
+            key=lambda r: (r["total_stats"]["rank"], -r["total_stats"]["rank_denom"]),
         )
         summary["best_rank"] = best_row["total_stats"]["rank"]
-        summary["best_rank_cohort"] = best_row["total_stats"]["cohort_size"]
+        summary["best_rank_cohort"] = best_row["total_stats"]["rank_denom"]
         summary["best_rank_day"] = best_row["td_name"]
 
         summary["avg_diff_from_median"] = (
