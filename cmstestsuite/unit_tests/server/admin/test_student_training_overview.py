@@ -65,7 +65,7 @@ class TestComputeScoreStats(unittest.TestCase):
         self.assertEqual(stats["rank"], 1)
         self.assertEqual(stats["higher_or_equal"], 1)
         self.assertAlmostEqual(stats["bar_pct"], 100.0)
-        self.assertAlmostEqual(stats["z_score"], 0.0)
+        self.assertIsNone(stats["z_score"])
 
     def test_student_outside_cohort(self):
         # Student scored 90, compared against peers [100, 80, 60]
@@ -568,6 +568,8 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
         self.assertEqual(stats["benchmark_size"], 2)
         self.assertAlmostEqual(stats["median"], 160.0)
         self.assertAlmostEqual(stats["min"], 160.0)
+        self.assertIsNone(stats["z_score"])
+        self.assertIsNone(carol_top1["summary"]["avg_z_score"])
 
     def test_parse_positive_int(self):
         from cms.server.admin.handlers.student import StudentHandler

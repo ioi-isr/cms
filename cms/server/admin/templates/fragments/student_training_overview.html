@@ -645,8 +645,8 @@
         </td>
 
         <!-- Z-Score (optional, hidden by default) -->
-        <td data-stat-col="z_score" class="so-mono is-hidden" data-value="{{ '%.3f'|format(stats.z_score) if stats else -999 }}">
-          {% if stats %}
+        <td data-stat-col="z_score" class="so-mono is-hidden" data-value="{{ '%.3f'|format(stats.z_score) if (stats and stats.z_score is not none) else -999 }}">
+          {% if stats and stats.z_score is not none %}
             <span class="has-text-weight-semibold {% if stats.z_score >= 0.5 %}has-text-success{% elif stats.z_score <= -0.5 %}has-text-danger{% endif %}">
               {{ "%+.2f"|format(stats.z_score) }}&sigma;
             </span>
@@ -685,7 +685,9 @@
                   <span data-task-stat="higher_eq">&ge;{{ tstats.higher_or_equal }}/{{ tstats.cohort_size }}</span>
                   <span data-task-stat="rank">{% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }}</span>
                   <span data-task-stat="cohort">med {{ "%.0f"|format(tstats.median) }}</span>
+                  {% if tstats.z_score is not none %}
                   <span data-task-stat="z_score" class="is-hidden">{{ "%+.1f"|format(tstats.z_score) }}&sigma;</span>
+                  {% endif %}
                 </span>
                 {% endif %}
               </button>

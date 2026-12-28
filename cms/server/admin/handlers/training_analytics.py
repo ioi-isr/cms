@@ -390,7 +390,7 @@ def _compute_score_stats(
     min_val = min(bench)
     variance = sum((s - mean_val) ** 2 for s in bench) / bench_size
     std_dev = math.sqrt(variance)
-    z_score = (student_score - mean_val) / std_dev if std_dev > SCORE_EPS else 0.0
+    z_score = (student_score - mean_val) / std_dev if std_dev > SCORE_EPS else None
 
     return {
         "rank": rank,
@@ -768,8 +768,13 @@ def _build_student_overview_summary(rows: list[dict]) -> dict:
         summary["avg_diff_from_median"] = (
             sum(r["total_stats"]["diff_from_median"] for r in ranked_rows) / ranked_days
         )
+        z_scores = [
+            r["total_stats"]["z_score"]
+            for r in ranked_rows
+            if r["total_stats"]["z_score"] is not None
+        ]
         summary["avg_z_score"] = (
-            sum(r["total_stats"]["z_score"] for r in ranked_rows) / ranked_days
+            (sum(z_scores) / len(z_scores)) if z_scores else None
         )
         if ranked_days >= 3:
             recent = ranked_rows[-3:]
