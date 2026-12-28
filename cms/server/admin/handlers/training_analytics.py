@@ -537,13 +537,21 @@ def _build_student_day_row(
     # Day total stats against peers
     peer_totals: list[float] = []
     day_hist_entries: list[dict] = []
+    max_peer_possible = 0.0
     for r in peer_rankings:
         if r.task_scores:
             val = _sum_task_scores(r.task_scores)
             peer_totals.append(val)
             day_hist_entries.append({"studentId": r.student_id, "score": val})
+            peer_possible = sum(
+                float(archived_tasks[k].get("max_score", 100) or 100)
+                for k in r.task_scores.keys()
+                if k in archived_tasks
+            )
+            if peer_possible > max_peer_possible:
+                max_peer_possible = peer_possible
 
-    day_max_for_hist = student_max_score or sum(
+    day_max_for_hist = max(student_max_score, max_peer_possible) or sum(
         float(info.get("max_score", 100) or 100) for info in archived_tasks.values()
     )
     histogram_data["day_scores"][td.id] = {
