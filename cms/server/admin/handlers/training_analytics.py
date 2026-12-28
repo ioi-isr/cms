@@ -381,7 +381,8 @@ def _compute_score_stats(
     else:
         bar_pct = max(5.0, ((denom - rank) / (denom - 1)) * 100.0)
 
-    bench = benchmark_scores if benchmark_scores else peer_scores
+    using_benchmark = bool(benchmark_scores)
+    bench = benchmark_scores if using_benchmark else peer_scores
     bench_size = len(bench)
     mean_val = sum(bench) / bench_size
     median_val = _median(bench)
@@ -396,6 +397,7 @@ def _compute_score_stats(
         "rank_denom": denom,
         "cohort_size": cohort_size,
         "benchmark_size": bench_size,
+        "using_benchmark": using_benchmark,
         "student_in_cohort": student_in_cohort,
         "strictly_higher": strictly_higher,
         "higher_or_equal": higher_or_equal,

@@ -496,6 +496,8 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
         self.assertIn("vs Top 2 med", top2_html)
         self.assertIn("Min 120", top2_html)
         self.assertIn("peer_top_x=2", top2_html)
+        self.assertIn("Top 2: Med 100", top2_html)
+        self.assertNotIn("Top 2: Med 30", top2_html)
 
         # Coach case (student_overview=None)
         coach_ctx = dict(base_ctx, student_overview=None)
@@ -532,12 +534,14 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
         self.assertEqual(t1_stats["rank"], 3)
         self.assertEqual(t1_stats["cohort_size"], 3)
         self.assertEqual(t1_stats["benchmark_size"], 2)
+        self.assertTrue(t1_stats["using_benchmark"])
         self.assertAlmostEqual(t1_stats["median"], 100.0)
         self.assertAlmostEqual(t1_stats["min"], 100.0)
 
         # Task only attempted by Carol falls back cleanly to available peer task scores
         t3_stats = tasks_by_id[self.task3.id]["stats"]
         self.assertEqual(t3_stats["cohort_size"], 1)
+        self.assertFalse(t3_stats["using_benchmark"])
         self.assertAlmostEqual(t3_stats["median"], 30.0)
 
         # Non-positive peer_top_x is normalized to None (all peers)

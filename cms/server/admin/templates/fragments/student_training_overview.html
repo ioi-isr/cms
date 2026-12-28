@@ -663,7 +663,7 @@
               {% set tstats = task.stats %}
               {% set tip -%}
                 {{ task.name }}: {{ "%.1f"|format(task.score) | replace('.0', '') if task.score is not none else '—' }} / {{ "%.0f"|format(task.max_score) }}
-                {%- if tstats %} | Rank {% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }} | &ge; {{ tstats.higher_or_equal }}/{{ tstats.cohort_size }} | {% if overview_peer_top_x %}Top {{ overview_peer_top_x }}: {% endif %}Med {{ "%.1f"|format(tstats.median) | replace('.0', '') }}, Avg {{ "%.1f"|format(tstats.mean) | replace('.0', '') }}, Max {{ "%.0f"|format(tstats.max) }}{% endif -%}
+                {%- if tstats %} | Rank {% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }} | &ge; {{ tstats.higher_or_equal }}/{{ tstats.cohort_size }} | {% if overview_peer_top_x and tstats.using_benchmark %}Top {{ overview_peer_top_x }}: {% endif %}Med {{ "%.1f"|format(tstats.median) | replace('.0', '') }}, Avg {{ "%.1f"|format(tstats.mean) | replace('.0', '') }}, Max {{ "%.0f"|format(tstats.max) }}{% endif -%}
               {%- endset %}
               <button type="button"
                       class="so-task-chip"
