@@ -205,6 +205,32 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  .so-topx-presets {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 4px;
+  }
+  .so-topx-btn {
+    padding: 2px 7px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.4;
+    border-radius: 4px;
+    border: 1px solid var(--tp-border);
+    background-color: var(--tp-bg-white);
+    color: var(--tp-text-secondary);
+    cursor: pointer;
+  }
+  .so-topx-btn:hover {
+    border-color: var(--bulma-primary);
+    color: var(--tp-text-primary);
+  }
+  .so-topx-btn.is-active {
+    background-color: var(--bulma-primary);
+    border-color: var(--bulma-primary);
+    color: #fff;
+  }
 </style>
 
 {% set detail_params = [] %}
@@ -228,7 +254,7 @@
 </div>
 
 <!-- Filter Bar -->
-<form action="{{ url('training_program', training_program.id, 'student', selected_user.id, 'edit') }}" method="GET" class="tp-filter-card mb-4">
+<form id="so_filter_form" action="{{ url('training_program', training_program.id, 'student', selected_user.id, 'edit') }}" method="GET" class="tp-filter-card mb-4">
   <div class="tp-filter-group">
     <label class="tp-filter-label" for="so_start_date">From:</label>
     <input type="date" id="so_start_date" class="tp-filter-input" name="start_date"
@@ -257,6 +283,19 @@
       <option value="historical" {% if overview_peer_tags_mode == 'historical' %}selected{% endif %}>During Training</option>
     </select>
   </div>
+  <div class="tp-filter-group" title="Scope cohort stats (Med/Avg/Max/Z-score) to the top X peers of each training day; Rank, >= Score, and Top % stay against the full cohort">
+    <label class="tp-filter-label" for="so_peer_top_x">Top X:</label>
+    <input type="number" id="so_peer_top_x" name="peer_top_x" min="1" step="1"
+           placeholder="All"
+           value="{{ overview_peer_top_x if overview_peer_top_x else '' }}"
+           class="tp-filter-input" style="width: 68px;" />
+    <span class="so-topx-presets" role="group" aria-label="Top X benchmark presets">
+      <button type="button" class="so-topx-btn {% if not overview_peer_top_x %}is-active{% endif %}" data-so-topx="">All</button>
+      {% for preset in [4, 8, 10] %}
+      <button type="button" class="so-topx-btn {% if overview_peer_top_x == preset %}is-active{% endif %}" data-so-topx="{{ preset }}">{{ preset }}</button>
+      {% endfor %}
+    </span>
+  </div>
   <div class="tp-filter-group" style="margin-left: 4px;">
     <button type="submit" class="button is-primary is-small"><span>Apply</span></button>
     {% if student.student_tags and (overview_peer_tags | sort) != (student.student_tags | sort) %}
@@ -266,17 +305,31 @@
     {% if overview_td_types %}{% set _ = same_tags_params.append('training_day_types=' ~ (overview_td_types | join(',') | urlencode)) %}{% endif %}
     {% set _ = same_tags_params.append('peer_tags=' ~ (student.student_tags | join(',') | urlencode)) %}
     {% set _ = same_tags_params.append('peer_tags_mode=' ~ overview_peer_tags_mode) %}
+    {% if overview_peer_top_x %}{% set _ = same_tags_params.append('peer_top_x=' ~ overview_peer_top_x) %}{% endif %}
     <a class="button is-small is-light"
        title="Compare only against peers with this student's current tags"
        href="{{ url('training_program', training_program.id, 'student', selected_user.id, 'edit') }}?{{ same_tags_params | join('&') }}">
       <span>Same tags ({{ student.student_tags | join(', ') }})</span>
     </a>
     {% endif %}
-    {% if overview_start_date or overview_end_date or overview_td_types or overview_peer_tags %}
+    {% if overview_start_date or overview_end_date or overview_td_types or overview_peer_tags or overview_peer_top_x %}
     <a href="{{ url('training_program', training_program.id, 'student', selected_user.id, 'edit') }}" class="button is-small"><span>Clear</span></a>
     {% endif %}
   </div>
 </form>
+<script>
+(function() {
+  var form = document.getElementById('so_filter_form');
+  var input = document.getElementById('so_peer_top_x');
+  if (!form || !input) return;
+  form.querySelectorAll('.so-topx-btn').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      input.value = btn.dataset.soTopx || '';
+      form.submit();
+    });
+  });
+})();
+</script>
 
 {% if rows %}
 <!-- Summary KPI Cards -->
@@ -330,7 +383,7 @@
       {% if summary.avg_diff_from_median is not none %}
       {% set diff_med = summary.avg_diff_from_median %}
       <span class="{% if diff_med >= 0 %}has-text-success{% else %}has-text-danger{% endif %} has-text-weight-semibold">
-        {{ "%+.1f"|format(diff_med) | replace('.0', '') }} vs median
+        {{ "%+.1f"|format(diff_med) | replace('.0', '') }} vs {% if overview_peer_top_x %}Top {{ overview_peer_top_x }} {% endif %}median
       </span>
       {% if summary.avg_z_score is not none %}
       <span>&middot;</span>
@@ -384,7 +437,7 @@
   </label>
   <label class="stat-toggle-pill">
     <input type="checkbox" class="so-stat-toggle" data-stat-key="cohort" checked />
-    <span>Cohort (Med/Avg/Max)</span>
+    <span>Cohort ({% if overview_peer_top_x %}Top {{ overview_peer_top_x }}{% else %}Med/Avg/Max{% endif %})</span>
   </label>
   <label class="stat-toggle-pill">
     <input type="checkbox" class="so-stat-toggle" data-stat-key="z_score" />
@@ -407,7 +460,9 @@
         <th data-stat-col="rank" data-sort-settings="numeric" scope="col" title="Competition rank (1 + students strictly above)">Rank</th>
         <th data-stat-col="higher_eq" data-sort-settings="numeric" scope="col" title="Number of participating peers with score greater than or equal to this student">&ge; Score</th>
         <th data-stat-col="top_pct" data-sort-settings="numeric" scope="col" title="Top percentage placement in cohort">Top %</th>
-        <th data-stat-col="cohort" class="no-sort" scope="col" title="Cohort median, average, and maximum scores">Cohort</th>
+        <th data-stat-col="cohort" class="no-sort" scope="col" title="{% if overview_peer_top_x %}Top {{ overview_peer_top_x }} peers benchmark: cutoff (Min), median, average, and maximum scores{% else %}Cohort median, average, and maximum scores{% endif %}">
+          Cohort{% if overview_peer_top_x %} <span class="tag is-primary is-light is-rounded is-size-7 ml-1">Top {{ overview_peer_top_x }}</span>{% endif %}
+        </th>
         <th data-stat-col="z_score" data-sort-settings="numeric" class="is-hidden" scope="col" title="Standard deviations above or below cohort average">Z-Score</th>
         <th data-stat-col="tasks" class="no-sort" scope="col">Tasks (click for histogram)</th>
       </tr>
@@ -572,17 +627,17 @@
         <!-- Cohort Stats -->
         <td data-stat-col="cohort">
           {% if stats %}
-            <div class="so-cohort-line">
+            <div class="so-cohort-line" {% if overview_peer_top_x %}title="Top {{ overview_peer_top_x }} benchmark (n={{ stats.benchmark_size }} of {{ stats.cohort_size }} peers)"{% endif %}>
               <span class="{% if stats.diff_from_median >= 0 %}has-text-success{% else %}has-text-danger{% endif %} has-text-weight-semibold">
-                {{ "%+.1f"|format(stats.diff_from_median) | replace('.0', '') }} vs med
+                {{ "%+.1f"|format(stats.diff_from_median) | replace('.0', '') }} vs {% if overview_peer_top_x %}Top {{ overview_peer_top_x }} {% endif %}med
               </span>
             </div>
             <div class="so-cohort-line">
-              Med {{ "%.1f"|format(stats.median) | replace('.0', '') }} &middot; Avg {{ "%.1f"|format(stats.mean) | replace('.0', '') }} &middot; Max {{ "%.0f"|format(stats.max) }}
+              {% if overview_peer_top_x %}Min {{ "%.1f"|format(stats.min) | replace('.0', '') }} &middot; {% endif %}Med {{ "%.1f"|format(stats.median) | replace('.0', '') }} &middot; Avg {{ "%.1f"|format(stats.mean) | replace('.0', '') }} &middot; Max {{ "%.0f"|format(stats.max) }}
             </div>
           {% elif row.cohort_summary %}
             <div class="so-cohort-line">
-              Med {{ "%.1f"|format(row.cohort_summary.median) | replace('.0', '') }} &middot; Avg {{ "%.1f"|format(row.cohort_summary.mean) | replace('.0', '') }} &middot; Max {{ "%.0f"|format(row.cohort_summary.max) }}
+              {% if overview_peer_top_x %}Min {{ "%.1f"|format(row.cohort_summary.min) | replace('.0', '') }} &middot; {% endif %}Med {{ "%.1f"|format(row.cohort_summary.median) | replace('.0', '') }} &middot; Avg {{ "%.1f"|format(row.cohort_summary.mean) | replace('.0', '') }} &middot; Max {{ "%.0f"|format(row.cohort_summary.max) }}
             </div>
           {% else %}
             <span class="has-text-grey">&mdash;</span>
@@ -608,7 +663,7 @@
               {% set tstats = task.stats %}
               {% set tip -%}
                 {{ task.name }}: {{ "%.1f"|format(task.score) | replace('.0', '') if task.score is not none else '—' }} / {{ "%.0f"|format(task.max_score) }}
-                {%- if tstats %} | Rank {% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }} | &ge; {{ tstats.higher_or_equal }}/{{ tstats.cohort_size }} | Med {{ "%.1f"|format(tstats.median) | replace('.0', '') }}, Avg {{ "%.1f"|format(tstats.mean) | replace('.0', '') }}, Max {{ "%.0f"|format(tstats.max) }}{% endif -%}
+                {%- if tstats %} | Rank {% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }} | &ge; {{ tstats.higher_or_equal }}/{{ tstats.cohort_size }} | {% if overview_peer_top_x %}Top {{ overview_peer_top_x }}: {% endif %}Med {{ "%.1f"|format(tstats.median) | replace('.0', '') }}, Avg {{ "%.1f"|format(tstats.mean) | replace('.0', '') }}, Max {{ "%.0f"|format(tstats.max) }}{% endif -%}
               {%- endset %}
               <button type="button"
                       class="so-task-chip"

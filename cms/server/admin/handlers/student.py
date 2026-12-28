@@ -377,12 +377,16 @@ class StudentHandler(StudentBaseHandler):
         overview_peer_tags_mode = self.get_query_argument("peer_tags_mode", "current")
         if overview_peer_tags_mode not in ("current", "historical"):
             overview_peer_tags_mode = "current"
+        overview_peer_top_x = self._parse_positive_int(
+            self.get_query_argument("peer_top_x", "")
+        )
 
         self.r_params["overview_start_date"] = start_date
         self.r_params["overview_end_date"] = end_date
         self.r_params["overview_td_types"] = overview_td_types
         self.r_params["overview_peer_tags"] = overview_peer_tags
         self.r_params["overview_peer_tags_mode"] = overview_peer_tags_mode
+        self.r_params["overview_peer_top_x"] = overview_peer_top_x
         self.r_params["all_training_day_types"] = get_all_training_day_types(
             self.training_program
         )
@@ -401,6 +405,7 @@ class StudentHandler(StudentBaseHandler):
                 training_day_types=overview_td_types,
                 peer_tags=overview_peer_tags,
                 peer_tags_mode=overview_peer_tags_mode,
+                peer_top_x=overview_peer_top_x,
             )
         )
         self.render("student.html", **self.r_params)
@@ -411,6 +416,16 @@ class StudentHandler(StudentBaseHandler):
             return None
         try:
             return dt.fromisoformat(value)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _parse_positive_int(value: str):
+        if not value:
+            return None
+        try:
+            parsed = int(value.strip())
+            return parsed if parsed > 0 else None
         except ValueError:
             return None
 

@@ -418,6 +418,7 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
             "overview_td_types": [],
             "overview_peer_tags": [],
             "overview_peer_tags_mode": "current",
+            "overview_peer_top_x": None,
             "all_training_day_types": ["contest", "practice"],
             "all_peer_student_tags": ["advanced", "beginners"],
             "student_overview": overview,
@@ -478,9 +479,101 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
         self.assertEqual(carol_vs_adv["summary"]["best_rank"], 3)
         self.assertEqual(carol_vs_adv["summary"]["best_rank_cohort"], 3)
 
+        # Top X benchmark rendering
+        top2 = get_student_training_overview(
+            self.session, self.program, self.students["carol"], peer_top_x=2
+        )
+        top2_ctx = dict(
+            base_ctx,
+            student=self.students["carol"],
+            selected_user=self.students["carol"].participation.user,
+            participation=self.students["carol"].participation,
+            overview_peer_top_x=2,
+            student_overview=top2,
+        )
+        top2_html = tpl.render(**top2_ctx)
+        self.assertIn("Top 2", top2_html)
+        self.assertIn("vs Top 2 med", top2_html)
+        self.assertIn("Min 120", top2_html)
+        self.assertIn("peer_top_x=2", top2_html)
+
         # Coach case (student_overview=None)
         coach_ctx = dict(base_ctx, student_overview=None)
         self.assertEqual(tpl.render(**coach_ctx).strip(), "")
+
+    def test_peer_top_x_benchmark_keeps_full_rank_and_scopes_cohort_stats(self):
+        # Day 1 totals: alice=160, bob=120, carol=80
+        carol_top2 = get_student_training_overview(
+            self.session, self.program, self.students["carol"], peer_top_x=2
+        )
+        self.assertEqual(carol_top2["peer_top_x"], 2)
+        day1 = carol_top2["rows"][0]
+        stats = day1["total_stats"]
+
+        # Placement stays against full cohort (3 peers)
+        self.assertEqual(stats["rank"], 3)
+        self.assertEqual(stats["rank_denom"], 3)
+        self.assertEqual(stats["cohort_size"], 3)
+        self.assertEqual(stats["higher_or_equal"], 3)
+        self.assertAlmostEqual(stats["top_pct"], 100.0)
+
+        # Cohort benchmark uses Top 2 (alice=160, bob=120)
+        self.assertEqual(stats["benchmark_size"], 2)
+        self.assertAlmostEqual(stats["median"], 140.0)
+        self.assertAlmostEqual(stats["mean"], 140.0)
+        self.assertAlmostEqual(stats["min"], 120.0)
+        self.assertAlmostEqual(stats["max"], 160.0)
+        self.assertAlmostEqual(stats["diff_from_median"], -60.0)
+        self.assertAlmostEqual(stats["diff_from_cutoff"], -40.0)
+
+        # Per-task stats use the same day-total Top 2 (alice & bob) for benchmark
+        tasks_by_id = {t["id"]: t for t in day1["tasks"]}
+        t1_stats = tasks_by_id[self.task1.id]["stats"]
+        self.assertEqual(t1_stats["rank"], 3)
+        self.assertEqual(t1_stats["cohort_size"], 3)
+        self.assertEqual(t1_stats["benchmark_size"], 2)
+        self.assertAlmostEqual(t1_stats["median"], 100.0)
+        self.assertAlmostEqual(t1_stats["min"], 100.0)
+
+        # Task only attempted by Carol falls back cleanly to available peer task scores
+        t3_stats = tasks_by_id[self.task3.id]["stats"]
+        self.assertEqual(t3_stats["cohort_size"], 1)
+        self.assertAlmostEqual(t3_stats["median"], 30.0)
+
+        # Non-positive peer_top_x is normalized to None (all peers)
+        carol_zero = get_student_training_overview(
+            self.session, self.program, self.students["carol"], peer_top_x=0
+        )
+        self.assertIsNone(carol_zero["peer_top_x"])
+        self.assertAlmostEqual(carol_zero["rows"][0]["total_stats"]["median"], 120.0)
+
+    def test_peer_top_x_includes_ties_at_cutoff(self):
+        # Set Bob's Day 1 score to tie Alice at 160 -> Top 1 should include both
+        bob_rank = (
+            self.session.query(ArchivedStudentRanking)
+            .filter_by(training_day=self.day1, student=self.students["bob"])
+            .one()
+        )
+        bob_rank.task_scores = {str(self.task1.id): 100.0, str(self.task2.id): 60.0}
+        self.session.flush()
+
+        carol_top1 = get_student_training_overview(
+            self.session, self.program, self.students["carol"], peer_top_x=1
+        )
+        stats = carol_top1["rows"][0]["total_stats"]
+        self.assertEqual(stats["benchmark_size"], 2)
+        self.assertAlmostEqual(stats["median"], 160.0)
+        self.assertAlmostEqual(stats["min"], 160.0)
+
+    def test_parse_positive_int(self):
+        from cms.server.admin.handlers.student import StudentHandler
+
+        self.assertEqual(StudentHandler._parse_positive_int("8"), 8)
+        self.assertEqual(StudentHandler._parse_positive_int(" 10 "), 10)
+        self.assertIsNone(StudentHandler._parse_positive_int(""))
+        self.assertIsNone(StudentHandler._parse_positive_int("0"))
+        self.assertIsNone(StudentHandler._parse_positive_int("-5"))
+        self.assertIsNone(StudentHandler._parse_positive_int("abc"))
 
 
 if __name__ == "__main__":
