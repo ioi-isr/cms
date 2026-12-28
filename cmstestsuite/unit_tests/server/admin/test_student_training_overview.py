@@ -440,6 +440,43 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
         empty_html = tpl.render(**empty_ctx)
         self.assertIn("No archived training day records found", empty_html)
 
+        # Peer tags active: progress graph link must NOT pass student_tags
+        peer_filtered = get_student_training_overview(
+            self.session,
+            self.program,
+            self.students["carol"],
+            peer_tags=["nonexistent_tag"],
+        )
+        self.assertIsNotNone(peer_filtered["summary"]["avg_score"])
+        self.assertIsNone(peer_filtered["summary"]["avg_rank"])
+        peer_ctx = dict(
+            base_ctx,
+            student=self.students["carol"],
+            selected_user=self.students["carol"].participation.user,
+            participation=self.students["carol"].participation,
+            overview_peer_tags=["nonexistent_tag"],
+            student_overview=peer_filtered,
+        )
+        peer_html = tpl.render(**peer_ctx)
+        self.assertIn("No peer comparison data", peer_html)
+        self.assertNotIn("student_tags=nonexistent_tag", peer_html)
+
+        # Out-of-cohort rank denominator never smaller than rank
+        carol_vs_adv = get_student_training_overview(
+            self.session,
+            self.program,
+            self.students["carol"],
+            peer_tags=["advanced"],
+            peer_tags_mode="current",
+        )
+        day1_stats = carol_vs_adv["rows"][0]["total_stats"]
+        self.assertFalse(day1_stats["student_in_cohort"])
+        self.assertEqual(day1_stats["cohort_size"], 2)
+        self.assertEqual(day1_stats["rank"], 3)
+        self.assertEqual(day1_stats["rank_denom"], 3)
+        self.assertEqual(carol_vs_adv["summary"]["best_rank"], 3)
+        self.assertEqual(carol_vs_adv["summary"]["best_rank_cohort"], 3)
+
         # Coach case (student_overview=None)
         coach_ctx = dict(base_ctx, student_overview=None)
         self.assertEqual(tpl.render(**coach_ctx).strip(), "")
