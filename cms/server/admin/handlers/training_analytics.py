@@ -634,8 +634,12 @@ def _build_student_overview_summary(rows: list[dict]) -> dict:
             participated_days += 1
             on_time_days += 1
 
-    scored_rows = [r for r in rows if r["total_stats"] is not None]
+    scored_rows = [
+        r for r in rows if r["participated"] and r["total_score"] is not None
+    ]
+    ranked_rows = [r for r in scored_rows if r["total_stats"] is not None]
     scored_days = len(scored_rows)
+    ranked_days = len(ranked_rows)
 
     summary = {
         "total_days": total_days,
@@ -668,23 +672,6 @@ def _build_student_overview_summary(rows: list[dict]) -> dict:
     }
 
     if scored_days > 0:
-        ranks = [float(r["total_stats"]["rank"]) for r in scored_rows]
-        summary["avg_rank"] = sum(ranks) / scored_days
-        summary["median_rank"] = _median(ranks)
-        summary["avg_cohort_size"] = (
-            sum(r["total_stats"]["cohort_size"] for r in scored_rows) / scored_days
-        )
-        summary["avg_top_pct"] = (
-            sum(r["total_stats"]["top_pct"] for r in scored_rows) / scored_days
-        )
-        best_row = min(
-            scored_rows,
-            key=lambda r: (r["total_stats"]["rank"], -r["total_stats"]["cohort_size"]),
-        )
-        summary["best_rank"] = best_row["total_stats"]["rank"]
-        summary["best_rank_cohort"] = best_row["total_stats"]["cohort_size"]
-        summary["best_rank_day"] = best_row["td_name"]
-
         total_earned = sum(r["total_score"] for r in scored_rows)
         total_possible = sum(r["max_score"] for r in scored_rows)
         summary["avg_score"] = total_earned / scored_days
@@ -692,14 +679,33 @@ def _build_student_overview_summary(rows: list[dict]) -> dict:
         summary["avg_score_pct"] = (
             (total_earned / total_possible * 100.0) if total_possible > 0 else None
         )
+
+    if ranked_days > 0:
+        ranks = [float(r["total_stats"]["rank"]) for r in ranked_rows]
+        summary["avg_rank"] = sum(ranks) / ranked_days
+        summary["median_rank"] = _median(ranks)
+        summary["avg_cohort_size"] = (
+            sum(r["total_stats"]["cohort_size"] for r in ranked_rows) / ranked_days
+        )
+        summary["avg_top_pct"] = (
+            sum(r["total_stats"]["top_pct"] for r in ranked_rows) / ranked_days
+        )
+        best_row = min(
+            ranked_rows,
+            key=lambda r: (r["total_stats"]["rank"], -r["total_stats"]["cohort_size"]),
+        )
+        summary["best_rank"] = best_row["total_stats"]["rank"]
+        summary["best_rank_cohort"] = best_row["total_stats"]["cohort_size"]
+        summary["best_rank_day"] = best_row["td_name"]
+
         summary["avg_diff_from_median"] = (
-            sum(r["total_stats"]["diff_from_median"] for r in scored_rows) / scored_days
+            sum(r["total_stats"]["diff_from_median"] for r in ranked_rows) / ranked_days
         )
         summary["avg_z_score"] = (
-            sum(r["total_stats"]["z_score"] for r in scored_rows) / scored_days
+            sum(r["total_stats"]["z_score"] for r in ranked_rows) / ranked_days
         )
-        if scored_days >= 3:
-            recent = scored_rows[-3:]
+        if ranked_days >= 3:
+            recent = ranked_rows[-3:]
             summary["recent_avg_top_pct"] = (
                 sum(r["total_stats"]["top_pct"] for r in recent) / len(recent)
             )

@@ -327,6 +327,7 @@
       {% endif %}
     </div>
     <div class="student-kpi-sub">
+      {% if summary.avg_diff_from_median is not none %}
       {% set diff_med = summary.avg_diff_from_median %}
       <span class="{% if diff_med >= 0 %}has-text-success{% else %}has-text-danger{% endif %} has-text-weight-semibold">
         {{ "%+.1f"|format(diff_med) | replace('.0', '') }} vs median
@@ -334,6 +335,9 @@
       {% if summary.avg_z_score is not none %}
       <span>&middot;</span>
       <span>{{ "%+.2f"|format(summary.avg_z_score) }}&sigma;</span>
+      {% endif %}
+      {% else %}
+      <span>No peer comparison data</span>
       {% endif %}
     </div>
     {% else %}
