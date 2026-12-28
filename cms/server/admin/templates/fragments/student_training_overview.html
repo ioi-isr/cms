@@ -1,0 +1,846 @@
+{# Combined Attendance & Performance Overview for a single student on student.html #}
+{% if student_overview and student_overview.has_any_archived_days %}
+{% set summary = student_overview.summary %}
+{% set rows = student_overview.rows %}
+
+<style>
+  .student-overview-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .student-kpi-card {
+    background-color: var(--tp-bg-white);
+    border: 1px solid var(--tp-border);
+    border-radius: 8px;
+    padding: 12px 16px;
+  }
+  .student-kpi-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--tp-text-muted);
+    margin-bottom: 4px;
+  }
+  .student-kpi-value {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--tp-text-primary);
+    line-height: 1.25;
+  }
+  .student-kpi-sub {
+    font-size: 0.8rem;
+    color: var(--tp-text-muted);
+    margin-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    align-items: center;
+  }
+  .student-stats-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    background-color: var(--tp-bg-light);
+    border: 1px solid var(--tp-border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+  }
+  .student-stats-toolbar-label {
+    font-weight: 600;
+    color: var(--tp-text-secondary);
+    margin-right: 4px;
+  }
+  .stat-toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--tp-border);
+    background-color: var(--tp-bg-white);
+    cursor: pointer;
+    user-select: none;
+    font-size: 0.8rem;
+    color: var(--tp-text-primary);
+  }
+  .stat-toggle-pill input[type="checkbox"] {
+    margin: 0;
+    cursor: pointer;
+  }
+  .student-overview-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background-color: var(--tp-bg-white);
+    border: 1px solid var(--tp-border);
+    border-radius: 8px;
+    font-size: 0.875rem;
+  }
+  .student-overview-table thead th {
+    background-color: var(--tp-bg-light);
+    color: var(--tp-text-secondary);
+    font-weight: 600;
+    font-size: 0.8rem;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--tp-border);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .student-overview-table tbody td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--tp-border);
+    vertical-align: middle;
+  }
+  .student-overview-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .student-overview-table tbody tr:hover {
+    background-color: var(--tp-bg-light);
+  }
+  .so-score-pill {
+    --safe-score: clamp(0, var(--score, 0), 100);
+    --hue: calc(var(--safe-score) * 1.2);
+    background-color: hsl(var(--hue), 70%, var(--bulma-background-l));
+    color: hsl(var(--hue), 70%, var(--bulma-text-strong-l));
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    border: none;
+    cursor: pointer;
+    font-size: 0.85rem;
+    line-height: 1.2;
+  }
+  .so-score-pill:hover {
+    filter: brightness(0.95);
+  }
+  .so-score-max {
+    font-weight: 400;
+    opacity: 0.75;
+    font-size: 0.75rem;
+  }
+  .so-pct-bar-track {
+    width: 68px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--tp-border);
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .so-pct-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    --bar-hue: calc(var(--bar-pct, 50) * 1.2);
+    background-color: hsl(var(--bar-hue), 65%, 45%);
+  }
+  .so-tasks-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: stretch;
+  }
+  .so-task-chip {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--tp-border);
+    background-color: var(--tp-bg-white);
+    cursor: pointer;
+    text-align: left;
+    color: inherit;
+    font-size: 0.78rem;
+    line-height: 1.25;
+  }
+  .so-task-chip:hover {
+    border-color: var(--tp-info, #3298dc);
+  }
+  .so-task-chip-top {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .so-task-chip-name {
+    font-weight: 600;
+    color: var(--tp-text-primary);
+  }
+  .so-task-chip-score {
+    --safe-score: clamp(0, var(--score, 0), 100);
+    --hue: calc(var(--safe-score) * 1.2);
+    background-color: hsl(var(--hue), 70%, var(--bulma-background-l));
+    color: hsl(var(--hue), 70%, var(--bulma-text-strong-l));
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .so-task-chip-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 0.72rem;
+    color: var(--tp-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .so-cohort-line {
+    font-size: 0.78rem;
+    color: var(--tp-text-muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .so-mono {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .so-topx-presets {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 4px;
+  }
+  .so-topx-btn {
+    padding: 2px 7px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.4;
+    border-radius: 4px;
+    border: 1px solid var(--tp-border);
+    background-color: var(--tp-bg-white);
+    color: var(--tp-text-secondary);
+    cursor: pointer;
+  }
+  .so-topx-btn:hover {
+    border-color: var(--bulma-primary);
+    color: var(--tp-text-primary);
+  }
+  .so-topx-btn.is-active {
+    background-color: var(--bulma-primary);
+    border-color: var(--bulma-primary);
+    color: #fff;
+  }
+</style>
+
+{% set detail_params = [] %}
+{% if overview_start_date %}{% set _ = detail_params.append('start_date=' ~ overview_start_date.strftime('%Y-%m-%d')) %}{% endif %}
+{% if overview_end_date %}{% set _ = detail_params.append('end_date=' ~ overview_end_date.strftime('%Y-%m-%d')) %}{% endif %}
+{% if overview_td_types %}{% set _ = detail_params.append('training_day_types=' ~ (overview_td_types | join(',') | urlencode)) %}{% endif %}
+
+<div class="level mb-3">
+  <div class="level-left">
+    <h2 class="title is-5 mb-0">Training Attendance &amp; Performance</h2>
+  </div>
+  <div class="level-right">
+    {% if not participation.hidden %}
+    <a class="button is-small"
+       href="{{ url('training_program', training_program.id, 'student', student.id, 'combined_ranking_detail') }}{% if detail_params %}?{{ detail_params | join('&') }}{% endif %}">
+      <svg class="icon is-small" aria-hidden="true"><use href="#icon-line-chart"/></svg>
+      <span>Score/Rank Progress Graph</span>
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Filter Bar -->
+<form id="so_filter_form" action="{{ url('training_program', training_program.id, 'student', selected_user.id, 'edit') }}" method="GET" class="tp-filter-card mb-4">
+  <div class="tp-filter-group">
+    <label class="tp-filter-label" for="so_start_date">From:</label>
+    <input type="date" id="so_start_date" class="tp-filter-input" name="start_date"
+           value="{{ overview_start_date.strftime('%Y-%m-%d') if overview_start_date else '' }}" />
+  </div>
+  <div class="tp-filter-group">
+    <label class="tp-filter-label" for="so_end_date">To:</label>
+    <input type="date" id="so_end_date" class="tp-filter-input" name="end_date"
+           value="{{ overview_end_date.strftime('%Y-%m-%d') if overview_end_date else '' }}" />
+  </div>
+  <div class="tp-filter-group">
+    <label class="tp-filter-label" for="so_training_day_types">Day Types:</label>
+    <input type="text" id="so_training_day_types" name="training_day_types" style="min-width: 170px;"
+           value="{{ overview_td_types | join(', ') }}" />
+  </div>
+  <div class="tp-filter-group">
+    <label class="tp-filter-label" for="so_peer_tags">Compare Peers:</label>
+    <input type="text" id="so_peer_tags" name="peer_tags" style="min-width: 170px;"
+           placeholder="All students"
+           value="{{ overview_peer_tags | join(', ') }}" />
+  </div>
+  <div class="tp-filter-group">
+    <label class="tp-filter-label" for="so_peer_tags_mode">Peer Mode:</label>
+    <select id="so_peer_tags_mode" name="peer_tags_mode" class="tp-filter-input" style="min-width: 115px;">
+      <option value="current" {% if overview_peer_tags_mode == 'current' %}selected{% endif %}>Current</option>
+      <option value="historical" {% if overview_peer_tags_mode == 'historical' %}selected{% endif %}>During Training</option>
+    </select>
+  </div>
+  <div class="tp-filter-group" title="Scope cohort stats (Med/Avg/Max/Z-score) to the top X peers of each training day; Rank, >= Score, and Top % stay against the full cohort">
+    <label class="tp-filter-label" for="so_peer_top_x">Top X:</label>
+    <input type="number" id="so_peer_top_x" name="peer_top_x" min="1" step="1"
+           placeholder="All"
+           value="{{ overview_peer_top_x if overview_peer_top_x else '' }}"
+           class="tp-filter-input" style="width: 68px;" />
+    <span class="so-topx-presets" role="group" aria-label="Top X benchmark presets">
+      <button type="button" class="so-topx-btn {% if not overview_peer_top_x %}is-active{% endif %}" data-so-topx="">All</button>
+      {% for preset in [4, 8, 10] %}
+      <button type="button" class="so-topx-btn {% if overview_peer_top_x == preset %}is-active{% endif %}" data-so-topx="{{ preset }}">{{ preset }}</button>
+      {% endfor %}
+    </span>
+  </div>
+  <div class="tp-filter-group" style="margin-left: 4px;">
+    <button type="submit" class="button is-primary is-small"><span>Apply</span></button>
+    {% if student.student_tags and (overview_peer_tags | sort) != (student.student_tags | sort) %}
+    {% set same_tags_params = [] %}
+    {% if overview_start_date %}{% set _ = same_tags_params.append('start_date=' ~ overview_start_date.strftime('%Y-%m-%d')) %}{% endif %}
+    {% if overview_end_date %}{% set _ = same_tags_params.append('end_date=' ~ overview_end_date.strftime('%Y-%m-%d')) %}{% endif %}
+    {% if overview_td_types %}{% set _ = same_tags_params.append('training_day_types=' ~ (overview_td_types | join(',') | urlencode)) %}{% endif %}
+    {% set _ = same_tags_params.append('peer_tags=' ~ (student.student_tags | join(',') | urlencode)) %}
+    {% set _ = same_tags_params.append('peer_tags_mode=' ~ overview_peer_tags_mode) %}
+    {% if overview_peer_top_x %}{% set _ = same_tags_params.append('peer_top_x=' ~ overview_peer_top_x) %}{% endif %}
+    <a class="button is-small is-light"
+       title="Compare only against peers with this student's current tags"
+       href="{{ url('training_program', training_program.id, 'student', selected_user.id, 'edit') }}?{{ same_tags_params | join('&') }}">
+      <span>Same tags ({{ student.student_tags | join(', ') }})</span>
+    </a>
+    {% endif %}
+    {% if overview_start_date or overview_end_date or overview_td_types or overview_peer_tags or overview_peer_top_x %}
+    <a href="{{ url('training_program', training_program.id, 'student', selected_user.id, 'edit') }}" class="button is-small"><span>Clear</span></a>
+    {% endif %}
+  </div>
+</form>
+<script>
+(function() {
+  var form = document.getElementById('so_filter_form');
+  var input = document.getElementById('so_peer_top_x');
+  if (!form || !input) return;
+  form.querySelectorAll('.so-topx-btn').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      input.value = btn.dataset.soTopx || '';
+      form.submit();
+    });
+  });
+})();
+</script>
+
+{% if rows %}
+<!-- Summary KPI Cards -->
+<div class="student-overview-kpis">
+  <div class="student-kpi-card">
+    <div class="student-kpi-label">Attendance</div>
+    <div class="student-kpi-value">
+      {{ summary.participated_days }} / {{ summary.total_days }}
+      {% if summary.attendance_pct is not none %}
+        <span class="is-size-6 has-text-weight-normal has-text-grey">({{ "%.0f"|format(summary.attendance_pct) }}%)</span>
+      {% endif %}
+    </div>
+    <div class="student-kpi-sub">
+      {% if summary.on_time_days %}<span class="has-text-success">{{ summary.on_time_days }} on time</span>{% endif %}
+      {% if summary.delayed_days %}<span class="has-text-warning">{{ summary.delayed_days }} delayed</span>{% endif %}
+      {% if summary.justified_days %}<span class="has-text-warning">{{ summary.justified_days }} justified</span>{% endif %}
+      {% if summary.unjustified_missed_days %}<span class="has-text-danger">{{ summary.unjustified_missed_days }} missed</span>{% endif %}
+      {% if summary.home_days %}<span>{{ summary.home_days }} home</span>{% endif %}
+      {% if summary.bad_day_count %}<span>{{ summary.bad_day_count }} bad day</span>{% endif %}
+    </div>
+  </div>
+
+  <div class="student-kpi-card">
+    <div class="student-kpi-label">Average Placement</div>
+    {% if summary.avg_rank is not none %}
+    <div class="student-kpi-value">
+      #{{ "%.1f"|format(summary.avg_rank) | replace('.0', '') }}
+      <span class="is-size-6 has-text-weight-normal has-text-grey">/ {{ "%.0f"|format(summary.avg_cohort_size) }}</span>
+    </div>
+    <div class="student-kpi-sub">
+      <span>Median #{{ "%.1f"|format(summary.median_rank) | replace('.0', '') }}</span>
+      <span>&middot;</span>
+      <span>Avg Top {{ "%.0f"|format(summary.avg_top_pct) }}%</span>
+    </div>
+    {% else %}
+    <div class="student-kpi-value has-text-grey">&mdash;</div>
+    <div class="student-kpi-sub">No peer comparison data</div>
+    {% endif %}
+  </div>
+
+  <div class="student-kpi-card">
+    <div class="student-kpi-label">Average Score</div>
+    {% if summary.avg_score is not none %}
+    <div class="student-kpi-value">
+      {{ "%.1f"|format(summary.avg_score) | replace('.0', '') }}
+      {% if summary.avg_max_score %}
+        <span class="is-size-6 has-text-weight-normal has-text-grey">/ {{ "%.0f"|format(summary.avg_max_score) }} ({{ "%.0f"|format(summary.avg_score_pct) }}%)</span>
+      {% endif %}
+    </div>
+    <div class="student-kpi-sub">
+      {% if summary.avg_diff_from_median is not none %}
+      {% set diff_med = summary.avg_diff_from_median %}
+      <span class="{% if diff_med >= 0 %}has-text-success{% else %}has-text-danger{% endif %} has-text-weight-semibold">
+        {{ "%+.1f"|format(diff_med) | replace('.0', '') }} vs {% if overview_peer_top_x %}Top {{ overview_peer_top_x }} {% endif %}median
+      </span>
+      {% if summary.avg_z_score is not none %}
+      <span>&middot;</span>
+      <span>{{ "%+.2f"|format(summary.avg_z_score) }}&sigma;</span>
+      {% endif %}
+      {% else %}
+      <span>No peer comparison data</span>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="student-kpi-value has-text-grey">&mdash;</div>
+    <div class="student-kpi-sub">No scored training days</div>
+    {% endif %}
+  </div>
+
+  <div class="student-kpi-card">
+    <div class="student-kpi-label">Best &amp; Recent</div>
+    {% if summary.best_rank is not none %}
+    <div class="student-kpi-value">
+      Best #{{ summary.best_rank }}
+      <span class="is-size-6 has-text-weight-normal has-text-grey">/ {{ summary.best_rank_cohort }}</span>
+    </div>
+    <div class="student-kpi-sub">
+      <span title="{{ summary.best_rank_day }}">{{ summary.best_rank_day }}</span>
+      {% if summary.recent_avg_top_pct is not none %}
+      <span>&middot;</span>
+      <span>Last 3: Top {{ "%.0f"|format(summary.recent_avg_top_pct) }}%</span>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="student-kpi-value has-text-grey">&mdash;</div>
+    <div class="student-kpi-sub">{% if summary.scored_days %}No peer comparison data{% else %}No scored training days{% endif %}</div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Configurable Stats Toolbar -->
+<div class="student-stats-toolbar" id="student-stats-toolbar" role="group" aria-label="Configure displayed training stats">
+  <span class="student-stats-toolbar-label">Display stats:</span>
+  <label class="stat-toggle-pill">
+    <input type="checkbox" class="so-stat-toggle" data-stat-key="rank" checked />
+    <span>Rank (#r/N)</span>
+  </label>
+  <label class="stat-toggle-pill">
+    <input type="checkbox" class="so-stat-toggle" data-stat-key="higher_eq" checked />
+    <span>&ge; Score (k/N)</span>
+  </label>
+  <label class="stat-toggle-pill">
+    <input type="checkbox" class="so-stat-toggle" data-stat-key="top_pct" checked />
+    <span>Top %</span>
+  </label>
+  <label class="stat-toggle-pill">
+    <input type="checkbox" class="so-stat-toggle" data-stat-key="cohort" checked />
+    <span>Cohort ({% if overview_peer_top_x %}Top {{ overview_peer_top_x }}{% else %}Med/Avg/Max{% endif %})</span>
+  </label>
+  <label class="stat-toggle-pill">
+    <input type="checkbox" class="so-stat-toggle" data-stat-key="z_score" />
+    <span>Z-Score</span>
+  </label>
+  <label class="stat-toggle-pill">
+    <input type="checkbox" class="so-stat-toggle" data-stat-key="tasks" checked />
+    <span>Tasks</span>
+  </label>
+</div>
+
+<!-- Per-Training-Day Table -->
+<div class="table-container mb-5">
+  <table class="student-overview-table" id="student_overview_table">
+    <thead>
+      <tr>
+        <th data-sort-settings="numeric" scope="col">Training Day</th>
+        <th data-sort-settings="numeric" scope="col">Attendance</th>
+        <th data-sort-settings="numeric" scope="col">Total Score</th>
+        <th data-stat-col="rank" data-sort-settings="numeric" scope="col" title="Competition rank (1 + students strictly above)">Rank</th>
+        <th data-stat-col="higher_eq" data-sort-settings="numeric" scope="col" title="Number of participating peers with score greater than or equal to this student">&ge; Score</th>
+        <th data-stat-col="top_pct" data-sort-settings="numeric" scope="col" title="Top percentage placement in cohort">Top %</th>
+        <th data-stat-col="cohort" class="no-sort" scope="col" title="{% if overview_peer_top_x %}Top {{ overview_peer_top_x }} peers benchmark: cutoff (Min), median, average, and maximum scores{% else %}Cohort median, average, and maximum scores{% endif %}">
+          Cohort{% if overview_peer_top_x %} <span class="tag is-primary is-light is-rounded is-size-7 ml-1">Top {{ overview_peer_top_x }}</span>{% endif %}
+        </th>
+        <th data-stat-col="z_score" data-sort-settings="numeric" class="is-hidden" scope="col" title="Standard deviations above or below cohort average">Z-Score</th>
+        <th data-stat-col="tasks" class="no-sort" scope="col">Tasks (click for histogram)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      {% set att = row.attendance %}
+      {% set stats = row.total_stats %}
+      <tr>
+        <!-- Training Day -->
+        <td data-value="{{ row.start_time.timestamp() if row.start_time else loop.index }}">
+          <div class="has-text-weight-semibold">{{ row.td_name }}</div>
+          <div class="is-size-7 has-text-grey">
+            {% if row.start_time %}{{ row.start_time.strftime('%Y-%m-%d (%a)') }}{% endif %}
+          </div>
+          {% if row.training_day_types %}
+          <div class="tags mt-1 mb-0">
+            {% for t in row.training_day_types %}
+              <span class="tag is-light is-rounded is-size-7">{{ t }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </td>
+
+        <!-- Attendance -->
+        {% set att_sort = 4 if (att and att.status == 'missed' and not att.justified) else (3 if (att and att.status == 'missed') else (2 if (att and att.delay_time) else 1)) %}
+        <td data-value="{{ att_sort }}">
+          {% if att %}
+            <div>
+              {% if att.status == "missed" %}
+                <span class="tag is-bordered is-rounded {% if att.justified %}has-text-warning{% else %}has-text-danger{% endif %}">
+                  {% if att.justified %}
+                    <svg class="icon is-small mr-1" aria-hidden="true"><use href="#icon-file-text"/></svg>
+                    <span>Justified</span>
+                  {% else %}
+                    <svg class="icon is-small mr-1" aria-hidden="true"><use href="#icon-x"/></svg>
+                    <span>Missed</span>
+                  {% endif %}
+                </span>
+              {% elif att.delay_time %}
+                <span class="tag is-bordered is-rounded has-text-warning">
+                  <svg class="icon is-small mr-1" aria-hidden="true"><use href="#icon-clock"/></svg>
+                  {% set delay_minutes = att.delay_time.total_seconds() / 60 %}
+                  {% if delay_minutes < 60 %}
+                    <span>Delayed ({{ "%.0f"|format(delay_minutes) }}m)</span>
+                  {% else %}
+                    <span>Delayed ({{ "%.1f"|format(delay_minutes / 60) }}h)</span>
+                  {% endif %}
+                </span>
+              {% else %}
+                <span class="tag is-bordered is-rounded has-text-success">
+                  <svg class="icon is-small mr-1" aria-hidden="true"><use href="#icon-check"/></svg>
+                  <span>On Time</span>
+                </span>
+              {% endif %}
+            </div>
+
+            {% if att.status != "missed" %}
+            <div class="is-size-7 has-text-grey is-flex is-align-items-center mt-1" style="gap: 4px;">
+              {% if att.location == "class" %}
+                <svg class="icon is-small" aria-hidden="true"><use href="#icon-school"/></svg>
+                <span>Class</span>
+              {% elif att.location == "home" %}
+                <svg class="icon is-small" aria-hidden="true"><use href="#icon-home"/></svg>
+                <span>Home</span>
+              {% elif att.location == "both" %}
+                <svg class="icon is-small" aria-hidden="true"><use href="#icon-school"/></svg>
+                <svg class="icon is-small" aria-hidden="true"><use href="#icon-home"/></svg>
+                <span>Both</span>
+              {% elif att.location %}
+                <span>{{ att.location }}</span>
+              {% endif %}
+              {% if att.recorded %}
+                <svg class="icon is-small" aria-hidden="true"><title>Recorded</title><use href="#icon-video"/></svg>
+              {% endif %}
+              {% if att.declared_bad_day %}
+                <span class="has-text-warning is-inline-flex is-align-items-center" style="gap: 2px;" title="Declared bad day">
+                  <svg class="icon is-small" aria-hidden="true"><use href="#icon-alert-triangle"/></svg>
+                  <span>Bad Day</span>
+                </span>
+              {% endif %}
+            </div>
+            {% endif %}
+
+            {% if att.delay_reasons %}
+            <div class="is-size-7 has-text-grey mt-1" title="{{ att.delay_reasons }}">{{ att.delay_reasons }}</div>
+            {% endif %}
+            {% if att.comment %}
+            <div class="is-size-7 has-text-grey is-flex is-align-items-center mt-1" style="gap: 4px;" title="{{ att.comment }}">
+              <svg class="icon is-small" aria-hidden="true"><use href="#icon-message-circle"/></svg>
+              <span>{{ att.comment }}</span>
+            </div>
+            {% endif %}
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+
+        <!-- Total Score -->
+        <td data-value="{{ row.total_score if (row.participated and row.total_score is not none) else -1 }}">
+          {% if row.participated and row.total_score is not none %}
+            <button type="button"
+                    class="so-score-pill"
+                    style="--score: {{ '%.1f'|format(row.total_score_pct) }}"
+                    title="Click to view day score histogram"
+                    aria-label="View score histogram for {{ row.td_name }}"
+                    data-so-day-hist="{{ row.td_id }}">
+              <span>{{ "%.1f"|format(row.total_score) | replace('.0', '') }}</span>
+              {% if row.max_score %}
+              <span class="so-score-max">/ {{ "%.0f"|format(row.max_score) }}</span>
+              {% endif %}
+              <svg class="icon is-small" aria-hidden="true"><use href="#icon-histogram"/></svg>
+            </button>
+          {% elif not row.participated %}
+            <span class="has-text-grey">&mdash;</span>
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+
+        <!-- Rank -->
+        <td data-stat-col="rank" class="so-mono" data-value="{{ stats.rank if stats else 999999 }}">
+          {% if stats %}
+            <span class="has-text-weight-bold {% if stats.top_pct <= 25 %}has-text-success{% elif stats.top_pct >= 75 %}has-text-danger{% endif %}"
+                  title="{{ stats.strictly_higher }} strictly higher, {{ stats.tied_count }} tied{% if not stats.student_in_cohort %} (student outside selected peer group){% endif %}">
+              {% if not stats.student_in_cohort %}~{% endif %}#{{ stats.rank }}
+            </span>
+            <span class="has-text-grey is-size-7">/ {{ stats.rank_denom }}</span>
+            {% if stats.tied_count > 1 %}
+            <div class="is-size-7 has-text-grey">tied ({{ stats.tied_count }})</div>
+            {% endif %}
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+
+        <!-- Higher or Equal Count -->
+        <td data-stat-col="higher_eq" class="so-mono" data-value="{{ stats.higher_or_equal if stats else 999999 }}">
+          {% if stats %}
+            <span class="has-text-weight-semibold"
+                  title="{{ stats.higher_or_equal }} of {{ stats.cohort_size }} peers scored >= {{ '%.1f'|format(row.total_score) | replace('.0', '') }}">
+              {{ stats.higher_or_equal }} / {{ stats.cohort_size }}
+            </span>
+            <div class="is-size-7 has-text-grey">{{ "%.0f"|format(stats.higher_or_equal_pct) }}%</div>
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+
+        <!-- Top % + visual position bar -->
+        <td data-stat-col="top_pct" class="so-mono" data-value="{{ '%.2f'|format(stats.top_pct) if stats else 999 }}">
+          {% if stats %}
+            <span class="has-text-weight-semibold">Top {{ "%.0f"|format(stats.top_pct) }}%</span>
+            <div class="so-pct-bar-track" aria-hidden="true">
+              <div class="so-pct-bar-fill" style="width: {{ '%.0f'|format(stats.bar_pct) }}%; --bar-pct: {{ '%.0f'|format(stats.bar_pct) }};"></div>
+            </div>
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+
+        <!-- Cohort Stats -->
+        <td data-stat-col="cohort">
+          {% if stats %}
+            <div class="so-cohort-line" {% if overview_peer_top_x %}title="Top {{ overview_peer_top_x }} benchmark (n={{ stats.benchmark_size }} of {{ stats.cohort_size }} peers)"{% endif %}>
+              <span class="{% if stats.diff_from_median >= 0 %}has-text-success{% else %}has-text-danger{% endif %} has-text-weight-semibold">
+                {{ "%+.1f"|format(stats.diff_from_median) | replace('.0', '') }} vs {% if overview_peer_top_x %}Top {{ overview_peer_top_x }} {% endif %}med
+              </span>
+            </div>
+            <div class="so-cohort-line">
+              {% if overview_peer_top_x %}Min {{ "%.1f"|format(stats.min) | replace('.0', '') }} &middot; {% endif %}Med {{ "%.1f"|format(stats.median) | replace('.0', '') }} &middot; Avg {{ "%.1f"|format(stats.mean) | replace('.0', '') }} &middot; Max {{ "%.0f"|format(stats.max) }}
+            </div>
+          {% elif row.cohort_summary %}
+            <div class="so-cohort-line">
+              {% if overview_peer_top_x %}Min {{ "%.1f"|format(row.cohort_summary.min) | replace('.0', '') }} &middot; {% endif %}Med {{ "%.1f"|format(row.cohort_summary.median) | replace('.0', '') }} &middot; Avg {{ "%.1f"|format(row.cohort_summary.mean) | replace('.0', '') }} &middot; Max {{ "%.0f"|format(row.cohort_summary.max) }}
+            </div>
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+
+        <!-- Z-Score (optional, hidden by default) -->
+        <td data-stat-col="z_score" class="so-mono is-hidden" data-value="{{ '%.3f'|format(stats.z_score) if (stats and stats.z_score is not none) else -999 }}">
+          {% if stats and stats.z_score is not none %}
+            <span class="has-text-weight-semibold {% if stats.z_score >= 0.5 %}has-text-success{% elif stats.z_score <= -0.5 %}has-text-danger{% endif %}">
+              {{ "%+.2f"|format(stats.z_score) }}&sigma;
+            </span>
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+
+        <!-- Per-Task Breakdown -->
+        <td data-stat-col="tasks">
+          {% if row.tasks %}
+          <div class="so-tasks-wrap">
+            {% for task in row.tasks %}
+              {% set tstats = task.stats %}
+              {% set tip -%}
+                {{ task.name }}: {{ "%.1f"|format(task.score) | replace('.0', '') if task.score is not none else '—' }} / {{ "%.0f"|format(task.max_score) }}
+                {%- if tstats %} | Rank {% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }} | &ge; {{ tstats.higher_or_equal }}/{{ tstats.cohort_size }} | {% if overview_peer_top_x and tstats.using_benchmark %}Top {{ overview_peer_top_x }}: {% endif %}Med {{ "%.1f"|format(tstats.median) | replace('.0', '') }}, Avg {{ "%.1f"|format(tstats.mean) | replace('.0', '') }}, Max {{ "%.0f"|format(tstats.max) }}{% endif -%}
+              {%- endset %}
+              <button type="button"
+                      class="so-task-chip"
+                      title="{{ tip }}"
+                      aria-label="View histogram for {{ task.short_name }} in {{ row.td_name }}"
+                      data-so-task-hist="{{ task.hist_key }}">
+                <span class="so-task-chip-top">
+                  <span class="so-task-chip-name">{{ task.short_name }}</span>
+                  {% if row.participated and task.score is not none %}
+                  <span class="so-task-chip-score" style="--score: {{ '%.1f'|format(task.score_pct) }}">
+                    {{ "%.1f"|format(task.score) | replace('.0', '') }}
+                  </span>
+                  {% else %}
+                  <span class="has-text-grey">&mdash;</span>
+                  {% endif %}
+                </span>
+                {% if tstats %}
+                <span class="so-task-chip-meta">
+                  <span data-task-stat="higher_eq">&ge;{{ tstats.higher_or_equal }}/{{ tstats.cohort_size }}</span>
+                  <span data-task-stat="rank">{% if not tstats.student_in_cohort %}~{% endif %}#{{ tstats.rank }}/{{ tstats.rank_denom }}</span>
+                  <span data-task-stat="cohort">med {{ "%.0f"|format(tstats.median) }}</span>
+                  {% if tstats.z_score is not none %}
+                  <span data-task-stat="z_score" class="is-hidden">{{ "%+.1f"|format(tstats.z_score) }}&sigma;</span>
+                  {% endif %}
+                </span>
+                {% endif %}
+              </button>
+            {% endfor %}
+          </div>
+          {% else %}
+            <span class="has-text-grey">&mdash;</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% include "fragments/histogram_modal.html" %}
+
+<script>
+(function() {
+  var STORAGE_KEY = 'cms_student_overview_stats_v1';
+  var DEFAULT_STATS = {
+    rank: true,
+    higher_eq: true,
+    top_pct: true,
+    cohort: true,
+    z_score: false,
+    tasks: true
+  };
+
+  function loadPrefs() {
+    var prefs = Object.assign({}, DEFAULT_STATS);
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        Object.keys(DEFAULT_STATS).forEach(function(key) {
+          if (typeof parsed[key] === 'boolean') {
+            prefs[key] = parsed[key];
+          }
+        });
+      }
+    } catch (e) {
+      // Ignore storage errors (e.g., private mode)
+    }
+    return prefs;
+  }
+
+  function savePrefs(prefs) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
+
+  function applyStatVisibility(prefs) {
+    Object.keys(prefs).forEach(function(key) {
+      var visible = prefs[key];
+      document.querySelectorAll('[data-stat-col="' + key + '"]').forEach(function(el) {
+        el.classList.toggle('is-hidden', !visible);
+      });
+      document.querySelectorAll('[data-task-stat="' + key + '"]').forEach(function(el) {
+        el.classList.toggle('is-hidden', !visible);
+      });
+    });
+  }
+
+  var histogramData = {{ student_overview.histogram_data | tojson }};
+
+  $(document).ready(function() {
+    // Initialize filter Tagify inputs
+    if (window.AdminTableUtils) {
+      AdminTableUtils.initFilterTagify({
+        trainingDayTypesSelector: '#so_training_day_types',
+        trainingDayTypesWhitelist: {{ all_training_day_types | default([]) | tojson }},
+        studentTagsSelector: '#so_peer_tags',
+        studentTagsWhitelist: {{ all_peer_student_tags | default([]) | tojson }}
+      });
+    }
+
+    // Initialize configurable stat toggles
+    var prefs = loadPrefs();
+    document.querySelectorAll('.so-stat-toggle').forEach(function(checkbox) {
+      var key = checkbox.dataset.statKey;
+      if (key in prefs) {
+        checkbox.checked = prefs[key];
+      }
+      checkbox.addEventListener('change', function() {
+        prefs[key] = checkbox.checked;
+        savePrefs(prefs);
+        applyStatVisibility(prefs);
+      });
+    });
+    applyStatVisibility(prefs);
+
+    // Initialize table sort
+    if (window.CMS && CMS.AWSUtils) {
+      CMS.AWSUtils.init_table_sort($('#student_overview_table'), false, 0, false);
+    }
+
+    // Initialize histogram modal integration
+    if (window.CMS && CMS.TrainingProgram) {
+      CMS.TrainingProgram.init({
+        allStudentTags: {{ all_peer_student_tags | default([]) | tojson }},
+        tagsPerTrainingDay: histogramData.tags_per_training_day || {},
+        historicalStudentTags: histogramData.historical_student_tags || {},
+        studentData: histogramData.student_data || {}
+      });
+      CMS.TrainingProgram.initHistogramModal();
+
+      document.querySelectorAll('[data-so-day-hist]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          var tdId = parseInt(btn.dataset.soDayHist, 10);
+          var entry = histogramData.day_scores && histogramData.day_scores[tdId];
+          if (entry) {
+            CMS.TrainingProgram.openHistogramModal(
+              entry.scores, entry.title, 'training_day', tdId, entry.max_score
+            );
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-so-task-hist]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          var key = btn.dataset.soTaskHist;
+          var entry = histogramData.task_scores && histogramData.task_scores[key];
+          if (entry) {
+            CMS.TrainingProgram.openHistogramModal(
+              entry.scores, entry.title, 'task', entry.td_id, entry.max_score
+            );
+          }
+        });
+      });
+    }
+  });
+})();
+</script>
+
+{% else %}
+<div class="box has-text-centered has-text-grey mb-5">
+  No archived training day records found for this student matching the current filters.
+</div>
+<script>
+$(document).ready(function() {
+  if (window.AdminTableUtils) {
+    AdminTableUtils.initFilterTagify({
+      trainingDayTypesSelector: '#so_training_day_types',
+      trainingDayTypesWhitelist: {{ all_training_day_types | default([]) | tojson }},
+      studentTagsSelector: '#so_peer_tags',
+      studentTagsWhitelist: {{ all_peer_student_tags | default([]) | tojson }}
+    });
+  }
+});
+</script>
+{% endif %}
+{% endif %}

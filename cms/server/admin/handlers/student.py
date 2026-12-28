@@ -24,6 +24,9 @@ This module contains core student management handlers. Task-related handlers
 are in studenttask.py.
 """
 
+from datetime import datetime as dt
+import math
+
 import tornado.web
 
 from cms.db import (
@@ -36,6 +39,7 @@ from cms.db import (
 )
 from cms.server.admin.handlers.utils import (
     get_all_student_tags,
+    get_all_training_day_types,
     parse_tags,
     parse_usernames_from_file,
 )
@@ -43,6 +47,7 @@ from cms.server.util import apply_coach_status
 from cmscommon.datetime import make_datetime
 
 from .base import BaseHandler, StudentBaseHandler, require_permission
+from .training_analytics import get_student_training_overview
 
 from .studenttask import (
     StudentTasksHandler,
@@ -362,7 +367,75 @@ class StudentHandler(StudentBaseHandler):
         self.r_params["all_student_tags"] = get_all_student_tags(
             self.sql_session, self.training_program
         )
+
+        # Training attendance & performance overview filters
+        start_date = self._parse_iso_date(self.get_query_argument("start_date", ""))
+        end_date = self._parse_iso_date(self.get_query_argument("end_date", ""))
+        td_types_str = self.get_query_argument("training_day_types", "")
+        overview_td_types = parse_tags(td_types_str) if td_types_str else []
+        peer_tags_str = self.get_query_argument("peer_tags", "")
+        overview_peer_tags = parse_tags(peer_tags_str) if peer_tags_str else []
+        overview_peer_tags_mode = self.get_query_argument("peer_tags_mode", "current")
+        if overview_peer_tags_mode not in ("current", "historical"):
+            overview_peer_tags_mode = "current"
+        overview_peer_top_x = self._parse_positive_int(
+            self.get_query_argument("peer_top_x", "")
+        )
+
+        self.r_params["overview_start_date"] = start_date
+        self.r_params["overview_end_date"] = end_date
+        self.r_params["overview_td_types"] = overview_td_types
+        self.r_params["overview_peer_tags"] = overview_peer_tags
+        self.r_params["overview_peer_tags_mode"] = overview_peer_tags_mode
+        self.r_params["overview_peer_top_x"] = overview_peer_top_x
+        self.r_params["all_training_day_types"] = get_all_training_day_types(
+            self.training_program
+        )
+        self.r_params["all_peer_student_tags"] = get_all_student_tags(
+            self.sql_session, self.training_program, include_historical=True
+        )
+        self.r_params["student_overview"] = (
+            None
+            if self.student.is_coach
+            else get_student_training_overview(
+                self.sql_session,
+                self.training_program,
+                self.student,
+                start_date=start_date,
+                end_date=end_date,
+                training_day_types=overview_td_types,
+                peer_tags=overview_peer_tags,
+                peer_tags_mode=overview_peer_tags_mode,
+                peer_top_x=overview_peer_top_x,
+            )
+        )
         self.render("student.html", **self.r_params)
+
+    @staticmethod
+    def _parse_iso_date(value: str):
+        if not value:
+            return None
+        try:
+            return dt.fromisoformat(value)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _parse_positive_int(value: str):
+        if not value:
+            return None
+        cleaned = value.strip()
+        try:
+            parsed = int(cleaned)
+        except ValueError:
+            try:
+                as_float = float(cleaned)
+            except ValueError:
+                return None
+            if not math.isfinite(as_float) or not as_float.is_integer():
+                return None
+            parsed = int(as_float)
+        return parsed if parsed > 0 else None
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self, training_program_id: str, user_id: str):

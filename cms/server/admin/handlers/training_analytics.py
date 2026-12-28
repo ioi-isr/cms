@@ -24,12 +24,14 @@ analytics across archived training days.
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime as dt, timedelta
 from typing import Optional, Literal
 from urllib.parse import urlencode
 
 import tornado.web
+from sqlalchemy.orm import selectinload
 
 from cms.db import (
     TrainingProgram,
@@ -332,6 +334,555 @@ def _build_contest_graph_data(
         "submissions": submissions_data,
         "contest_list": contest_list,
         "total_max": total_max_score,
+    }
+
+
+SCORE_EPS = 1e-9
+
+
+def _median(values: list[float]) -> float:
+    """Compute the median of a non-empty list of floats."""
+    s = sorted(values)
+    n = len(s)
+    mid = n // 2
+    if n % 2 == 1:
+        return s[mid]
+    return (s[mid - 1] + s[mid]) / 2.0
+
+
+def _compute_score_stats(
+    student_score: float,
+    peer_scores: list[float],
+    student_in_cohort: bool = True,
+    benchmark_scores: list[float] | None = None,
+) -> dict | None:
+    """Compute relative placement and distribution stats for a score against peers.
+
+    Placement metrics (rank, >= score, top %) always use ``peer_scores``.
+    Distribution/benchmark metrics (mean, median, min/cutoff, max, std_dev,
+    diff_from_median, z_score) use ``benchmark_scores`` when provided and
+    non-empty, falling back to ``peer_scores``.
+
+    Returns None when peer_scores is empty.
+    """
+    if not peer_scores:
+        return None
+
+    cohort_size = len(peer_scores)
+    strictly_higher = sum(1 for s in peer_scores if s > student_score + SCORE_EPS)
+    higher_or_equal = sum(1 for s in peer_scores if s >= student_score - SCORE_EPS)
+    rank = strictly_higher + 1
+    tied_count = higher_or_equal - strictly_higher
+
+    denom = cohort_size if student_in_cohort else cohort_size + 1
+    top_pct = min(100.0, (rank / denom) * 100.0)
+    if denom <= 1:
+        bar_pct = 100.0
+    else:
+        bar_pct = max(5.0, ((denom - rank) / (denom - 1)) * 100.0)
+
+    using_benchmark = bool(benchmark_scores)
+    bench = benchmark_scores if using_benchmark else peer_scores
+    bench_size = len(bench)
+    mean_val = sum(bench) / bench_size
+    median_val = _median(bench)
+    max_val = max(bench)
+    min_val = min(bench)
+    variance = sum((s - mean_val) ** 2 for s in bench) / bench_size
+    std_dev = math.sqrt(variance)
+    z_score = (student_score - mean_val) / std_dev if std_dev > SCORE_EPS else None
+
+    return {
+        "rank": rank,
+        "rank_denom": denom,
+        "cohort_size": cohort_size,
+        "benchmark_size": bench_size,
+        "using_benchmark": using_benchmark,
+        "student_in_cohort": student_in_cohort,
+        "strictly_higher": strictly_higher,
+        "higher_or_equal": higher_or_equal,
+        "higher_or_equal_pct": (higher_or_equal / cohort_size) * 100.0,
+        "tied_count": tied_count,
+        "top_pct": top_pct,
+        "bar_pct": bar_pct,
+        "mean": mean_val,
+        "median": median_val,
+        "max": max_val,
+        "min": min_val,
+        "std_dev": std_dev,
+        "diff_from_median": student_score - median_val,
+        "diff_from_mean": student_score - mean_val,
+        "diff_from_cutoff": student_score - min_val,
+        "z_score": z_score,
+    }
+
+
+def _is_peer_eligible(
+    rank: ArchivedStudentRanking,
+    participated_ids: set[int],
+    peer_tags: list[str],
+    peer_tags_mode: str,
+    current_peer_ids: set[int],
+) -> bool:
+    """Return True if a ranking entry belongs to the active comparison cohort."""
+    if rank.student_id not in participated_ids:
+        return False
+    peer = rank.student
+    if peer is None or peer.is_coach:
+        return False
+    if peer.participation and peer.participation.hidden:
+        return False
+    if not peer_tags:
+        return True
+    if peer_tags_mode == "current":
+        return rank.student_id in current_peer_ids
+    historical = rank.student_tags or []
+    return all(tag in historical for tag in peer_tags)
+
+
+def _sum_task_scores(task_scores: dict | None) -> float:
+    """Sum all non-None scores in a task_scores dict."""
+    if not task_scores:
+        return 0.0
+    return sum(float(v) for v in task_scores.values() if v is not None)
+
+
+def _select_top_x_peers(
+    peer_rankings: list[ArchivedStudentRanking],
+    peer_top_x: int | None,
+) -> list[ArchivedStudentRanking]:
+    """Return the top X peers by day total score, including ties at rank X."""
+    if peer_top_x is None or peer_top_x <= 0:
+        return peer_rankings
+    scored = [
+        (_sum_task_scores(r.task_scores), r)
+        for r in peer_rankings
+        if r.task_scores
+    ]
+    if len(scored) <= peer_top_x:
+        return [r for _, r in scored]
+    scored.sort(key=lambda item: item[0], reverse=True)
+    cutoff = scored[peer_top_x - 1][0]
+    return [r for score, r in scored if score >= cutoff - SCORE_EPS]
+
+
+def _build_student_day_row(
+    td: TrainingDay,
+    student: Student,
+    student_att: ArchivedAttendance | None,
+    student_rank: ArchivedStudentRanking | None,
+    peer_rankings: list[ArchivedStudentRanking],
+    histogram_data: dict,
+    peer_top_x: int | None = None,
+) -> dict:
+    """Build one per-training-day row for the single-student overview."""
+    participated = (
+        (student_att is not None and student_att.status == "participated")
+        or (student_att is None and student_rank is not None)
+    )
+    archived_tasks = td.archived_tasks_data or {}
+    td_name = td.description or td.name or "Session"
+
+    peer_ids = {r.student_id for r in peer_rankings}
+    student_in_cohort = student.id in peer_ids
+    benchmark_rankings = _select_top_x_peers(peer_rankings, peer_top_x)
+
+    # Record peer metadata for histogram modal tag filtering
+    td_hist_tags: dict[int, list[str]] = {}
+    td_tags_set: set[str] = set()
+    for r in peer_rankings:
+        r_tags = list(r.student_tags or [])
+        td_hist_tags[r.student_id] = r_tags
+        td_tags_set.update(r_tags)
+        if r.student_id not in histogram_data["student_data"]:
+            u = r.student.participation.user if r.student and r.student.participation else None
+            histogram_data["student_data"][r.student_id] = {
+                "tags": list(r.student.student_tags or []) if r.student else [],
+                "name": f"{u.first_name} {u.last_name}".strip() if u else "(Unknown)",
+            }
+    histogram_data["historical_student_tags"][td.id] = td_hist_tags
+    histogram_data["tags_per_training_day"][td.id] = sorted(td_tags_set)
+
+    # Per-task breakdown for tasks visible to this student
+    tasks_list = []
+    student_max_score = 0.0
+    student_total_score: float | None = None
+
+    if student_rank and student_rank.task_scores:
+        student_task_keys = [
+            k for k in student_rank.task_scores.keys() if k in archived_tasks
+        ]
+        student_task_keys.sort(
+            key=lambda k: (archived_tasks[k].get("training_day_num", 0), int(k))
+        )
+        total_acc = 0.0
+        has_any_score = False
+
+        for t_key in student_task_keys:
+            t_info = archived_tasks[t_key]
+            t_id = int(t_key)
+            t_max = float(t_info.get("max_score", 100) or 100)
+            student_max_score += t_max
+            raw_score = student_rank.task_scores.get(t_key)
+            s_score = float(raw_score) if raw_score is not None else None
+            if s_score is not None:
+                total_acc += s_score
+                has_any_score = True
+
+            peer_task_scores: list[float] = []
+            task_hist_entries: list[dict] = []
+            for r in peer_rankings:
+                if r.task_scores and t_key in r.task_scores and r.task_scores[t_key] is not None:
+                    val = float(r.task_scores[t_key])
+                    peer_task_scores.append(val)
+                    task_hist_entries.append({"studentId": r.student_id, "score": val})
+
+            benchmark_task_scores: list[float] | None = None
+            if peer_top_x is not None:
+                benchmark_task_scores = [
+                    float(r.task_scores[t_key])
+                    for r in benchmark_rankings
+                    if r.task_scores and t_key in r.task_scores and r.task_scores[t_key] is not None
+                ]
+
+            task_stats = (
+                _compute_score_stats(
+                    s_score,
+                    peer_task_scores,
+                    student_in_cohort,
+                    benchmark_scores=benchmark_task_scores,
+                )
+                if participated and s_score is not None
+                else None
+            )
+            score_pct = (s_score / t_max * 100.0) if (s_score is not None and t_max > 0) else 0.0
+
+            hist_key = f"{td.id}_{t_id}"
+            histogram_data["task_scores"][hist_key] = {
+                "scores": task_hist_entries,
+                "max_score": t_max,
+                "title": f"{td_name} — {t_info.get('short_name') or t_info.get('name') or t_key}",
+                "td_id": td.id,
+            }
+
+            tasks_list.append(
+                {
+                    "id": t_id,
+                    "short_name": t_info.get("short_name") or t_info.get("name") or t_key,
+                    "name": t_info.get("name") or t_info.get("short_name") or t_key,
+                    "score": s_score,
+                    "max_score": t_max,
+                    "score_pct": score_pct,
+                    "stats": task_stats,
+                    "hist_key": hist_key,
+                }
+            )
+
+        if has_any_score:
+            student_total_score = total_acc
+
+    # Day total stats against peers
+    peer_totals: list[float] = []
+    day_hist_entries: list[dict] = []
+    max_peer_possible = 0.0
+    for r in peer_rankings:
+        if r.task_scores:
+            val = _sum_task_scores(r.task_scores)
+            peer_totals.append(val)
+            day_hist_entries.append({"studentId": r.student_id, "score": val})
+            peer_possible = sum(
+                float(archived_tasks[k].get("max_score", 100) or 100)
+                for k in r.task_scores.keys()
+                if k in archived_tasks
+            )
+            if peer_possible > max_peer_possible:
+                max_peer_possible = peer_possible
+
+    day_max_for_hist = max(student_max_score, max_peer_possible) or sum(
+        float(info.get("max_score", 100) or 100) for info in archived_tasks.values()
+    )
+    histogram_data["day_scores"][td.id] = {
+        "scores": day_hist_entries,
+        "max_score": day_max_for_hist,
+        "title": td_name,
+    }
+
+    benchmark_totals = (
+        [_sum_task_scores(r.task_scores) for r in benchmark_rankings if r.task_scores]
+        if peer_top_x is not None
+        else peer_totals
+    )
+
+    total_stats = (
+        _compute_score_stats(
+            student_total_score,
+            peer_totals,
+            student_in_cohort,
+            benchmark_scores=benchmark_totals,
+        )
+        if participated and student_total_score is not None
+        else None
+    )
+    cohort_summary = None
+    if benchmark_totals:
+        cohort_summary = {
+            "cohort_size": len(benchmark_totals),
+            "mean": sum(benchmark_totals) / len(benchmark_totals),
+            "median": _median(benchmark_totals),
+            "min": min(benchmark_totals),
+            "max": max(benchmark_totals),
+        }
+
+    total_score_pct = (
+        (student_total_score / student_max_score * 100.0)
+        if (student_total_score is not None and student_max_score > 0)
+        else 0.0
+    )
+
+    return {
+        "td": td,
+        "td_id": td.id,
+        "td_name": td_name,
+        "start_time": td.start_time,
+        "training_day_types": list(td.training_day_types or []),
+        "attendance": student_att,
+        "participated": participated,
+        "student_tags_at_day": list(student_rank.student_tags or []) if student_rank else [],
+        "total_score": student_total_score,
+        "max_score": student_max_score,
+        "total_score_pct": total_score_pct,
+        "total_stats": total_stats,
+        "cohort_summary": cohort_summary,
+        "tasks": tasks_list,
+    }
+
+
+def _build_student_overview_summary(rows: list[dict]) -> dict:
+    """Aggregate KPI summary metrics across all per-training-day rows."""
+    total_days = len(rows)
+    participated_days = 0
+    on_time_days = 0
+    delayed_days = 0
+    missed_days = 0
+    justified_days = 0
+    unjustified_missed_days = 0
+    home_days = 0
+    class_days = 0
+    both_days = 0
+    bad_day_count = 0
+    recorded_count = 0
+
+    for row in rows:
+        att = row["attendance"]
+        if att is not None:
+            if att.status == "missed":
+                missed_days += 1
+                if att.justified:
+                    justified_days += 1
+                else:
+                    unjustified_missed_days += 1
+            else:
+                participated_days += 1
+                if att.delay_time:
+                    delayed_days += 1
+                else:
+                    on_time_days += 1
+                if att.location == "home":
+                    home_days += 1
+                elif att.location == "class":
+                    class_days += 1
+                elif att.location == "both":
+                    both_days += 1
+                if att.declared_bad_day:
+                    bad_day_count += 1
+                if att.recorded:
+                    recorded_count += 1
+        elif row["participated"]:
+            participated_days += 1
+            on_time_days += 1
+
+    scored_rows = [
+        r for r in rows if r["participated"] and r["total_score"] is not None
+    ]
+    ranked_rows = [r for r in scored_rows if r["total_stats"] is not None]
+    scored_days = len(scored_rows)
+    ranked_days = len(ranked_rows)
+
+    summary = {
+        "total_days": total_days,
+        "participated_days": participated_days,
+        "attendance_pct": (participated_days / total_days * 100.0) if total_days > 0 else None,
+        "on_time_days": on_time_days,
+        "delayed_days": delayed_days,
+        "missed_days": missed_days,
+        "justified_days": justified_days,
+        "unjustified_missed_days": unjustified_missed_days,
+        "home_days": home_days,
+        "class_days": class_days,
+        "both_days": both_days,
+        "bad_day_count": bad_day_count,
+        "recorded_count": recorded_count,
+        "scored_days": scored_days,
+        "avg_rank": None,
+        "median_rank": None,
+        "avg_cohort_size": None,
+        "avg_top_pct": None,
+        "best_rank": None,
+        "best_rank_cohort": None,
+        "best_rank_day": None,
+        "avg_score": None,
+        "avg_max_score": None,
+        "avg_score_pct": None,
+        "avg_diff_from_median": None,
+        "avg_z_score": None,
+        "recent_avg_top_pct": None,
+    }
+
+    if scored_days > 0:
+        total_earned = sum(r["total_score"] for r in scored_rows)
+        total_possible = sum(r["max_score"] for r in scored_rows)
+        summary["avg_score"] = total_earned / scored_days
+        summary["avg_max_score"] = total_possible / scored_days
+        summary["avg_score_pct"] = (
+            (total_earned / total_possible * 100.0) if total_possible > 0 else None
+        )
+
+    if ranked_days > 0:
+        ranks = [float(r["total_stats"]["rank"]) for r in ranked_rows]
+        summary["avg_rank"] = sum(ranks) / ranked_days
+        summary["median_rank"] = _median(ranks)
+        summary["avg_cohort_size"] = (
+            sum(r["total_stats"]["rank_denom"] for r in ranked_rows) / ranked_days
+        )
+        summary["avg_top_pct"] = (
+            sum(r["total_stats"]["top_pct"] for r in ranked_rows) / ranked_days
+        )
+        best_row = min(
+            ranked_rows,
+            key=lambda r: (r["total_stats"]["rank"], -r["total_stats"]["rank_denom"]),
+        )
+        summary["best_rank"] = best_row["total_stats"]["rank"]
+        summary["best_rank_cohort"] = best_row["total_stats"]["rank_denom"]
+        summary["best_rank_day"] = best_row["td_name"]
+
+        summary["avg_diff_from_median"] = (
+            sum(r["total_stats"]["diff_from_median"] for r in ranked_rows) / ranked_days
+        )
+        z_scores = [
+            r["total_stats"]["z_score"]
+            for r in ranked_rows
+            if r["total_stats"]["z_score"] is not None
+        ]
+        summary["avg_z_score"] = (
+            (sum(z_scores) / len(z_scores)) if z_scores else None
+        )
+        if ranked_days >= 3:
+            recent = ranked_rows[-3:]
+            summary["recent_avg_top_pct"] = (
+                sum(r["total_stats"]["top_pct"] for r in recent) / len(recent)
+            )
+
+    return summary
+
+
+def get_student_training_overview(
+    sql_session,
+    training_program: TrainingProgram,
+    student: Student,
+    start_date: Optional[dt] = None,
+    end_date: Optional[dt] = None,
+    training_day_types: Optional[list[str]] = None,
+    peer_tags: Optional[list[str]] = None,
+    peer_tags_mode: Literal["current", "historical"] = "current",
+    peer_top_x: Optional[int] = None,
+) -> dict:
+    """Build combined attendance, score, and relative placement data for one student.
+
+    Returns rows (chronologically ordered archived training days where the student
+    has an attendance or ranking record), summary KPIs, and histogram modal data.
+    """
+    td_types = training_day_types or []
+    p_tags = peer_tags or []
+    mode = peer_tags_mode if peer_tags_mode in ("current", "historical") else "current"
+    top_x = peer_top_x if (peer_top_x is not None and peer_top_x > 0) else None
+
+    base_query = (
+        sql_session.query(TrainingDay)
+        .filter(TrainingDay.training_program_id == training_program.id)
+        .filter(TrainingDay.contest_id.is_(None))
+    )
+    has_any_archived_days = base_query.first() is not None
+
+    query = base_query.options(
+        selectinload(TrainingDay.archived_attendances),
+        selectinload(TrainingDay.archived_student_rankings),
+    )
+    if start_date:
+        query = query.filter(TrainingDay.start_time >= start_date)
+    if end_date:
+        query = query.filter(TrainingDay.start_time < end_date + timedelta(days=1))
+    if td_types:
+        query = query.filter(TrainingDay.training_day_types.contains(td_types))
+
+    archived_days = query.order_by(TrainingDay.start_time).all()
+
+    current_peer_ids: set[int] = set()
+    if p_tags and mode == "current":
+        sq = (
+            sql_session.query(Student.id)
+            .filter(Student.training_program_id == training_program.id)
+            .filter(Student.student_tags.contains(p_tags))
+        )
+        current_peer_ids = {row[0] for row in sq.all()}
+
+    histogram_data = {
+        "student_data": {},
+        "historical_student_tags": {},
+        "tags_per_training_day": {},
+        "day_scores": {},
+        "task_scores": {},
+    }
+
+    rows = []
+    for td in archived_days:
+        student_att = next(
+            (a for a in td.archived_attendances if a.student_id == student.id), None
+        )
+        student_rank = next(
+            (r for r in td.archived_student_rankings if r.student_id == student.id), None
+        )
+        if student_att is None and student_rank is None:
+            continue
+
+        participated_ids = {
+            a.student_id
+            for a in td.archived_attendances
+            if a.status == "participated"
+        }
+        peer_rankings = [
+            r
+            for r in td.archived_student_rankings
+            if _is_peer_eligible(r, participated_ids, p_tags, mode, current_peer_ids)
+        ]
+
+        rows.append(
+            _build_student_day_row(
+                td,
+                student,
+                student_att,
+                student_rank,
+                peer_rankings,
+                histogram_data,
+                peer_top_x=top_x,
+            )
+        )
+
+    return {
+        "has_any_archived_days": has_any_archived_days,
+        "peer_top_x": top_x,
+        "rows": rows,
+        "summary": _build_student_overview_summary(rows),
+        "histogram_data": histogram_data,
     }
 
 
