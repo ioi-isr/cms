@@ -25,6 +25,7 @@ are in studenttask.py.
 """
 
 from datetime import datetime as dt
+import math
 
 import tornado.web
 
@@ -423,11 +424,18 @@ class StudentHandler(StudentBaseHandler):
     def _parse_positive_int(value: str):
         if not value:
             return None
+        cleaned = value.strip()
         try:
-            parsed = int(value.strip())
-            return parsed if parsed > 0 else None
+            parsed = int(cleaned)
         except ValueError:
-            return None
+            try:
+                as_float = float(cleaned)
+            except ValueError:
+                return None
+            if not math.isfinite(as_float) or not as_float.is_integer():
+                return None
+            parsed = int(as_float)
+        return parsed if parsed > 0 else None
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self, training_program_id: str, user_id: str):

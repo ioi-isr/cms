@@ -576,6 +576,10 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
 
         self.assertEqual(StudentHandler._parse_positive_int("8"), 8)
         self.assertEqual(StudentHandler._parse_positive_int(" 10 "), 10)
+        self.assertEqual(StudentHandler._parse_positive_int("4.0"), 4)
+        self.assertIsNone(StudentHandler._parse_positive_int("4.5"))
+        self.assertIsNone(StudentHandler._parse_positive_int("nan"))
+        self.assertIsNone(StudentHandler._parse_positive_int("inf"))
         self.assertIsNone(StudentHandler._parse_positive_int(""))
         self.assertIsNone(StudentHandler._parse_positive_int("0"))
         self.assertIsNone(StudentHandler._parse_positive_int("-5"))
