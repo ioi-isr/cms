@@ -459,6 +459,7 @@ class TestStudentTrainingOverview(DatabaseMixin, unittest.TestCase):
         )
         peer_html = tpl.render(**peer_ctx)
         self.assertIn("No peer comparison data", peer_html)
+        self.assertNotIn("No scored training days", peer_html)
         self.assertNotIn("student_tags=nonexistent_tag", peer_html)
 
         # Out-of-cohort rank denominator never smaller than rank

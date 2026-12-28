@@ -362,7 +362,7 @@
     </div>
     {% else %}
     <div class="student-kpi-value has-text-grey">&mdash;</div>
-    <div class="student-kpi-sub">No scored training days</div>
+    <div class="student-kpi-sub">{% if summary.scored_days %}No peer comparison data{% else %}No scored training days{% endif %}</div>
     {% endif %}
   </div>
 </div>
