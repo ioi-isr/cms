@@ -1204,7 +1204,8 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                             <tbody id="subtask-tbody-{{ dataset.id }}" class="subtask-tbody">
                                 {% for subtask in subtask_info[dataset.id] %}
                                 {% set validator = dataset.subtask_validators.get(subtask.idx) %}
-                                {% set ns = namespace(subtask_tc_count=0, other_tc_count=0, subtask_passed=0, subtask_failed=0, subtask_error=0, subtask_not_validated=0, other_passed=0) %}
+                                {% set validator_running = validator and validator.id in running_validator_ids %}
+                                {% set ns = namespace(subtask_tc_count=0, other_tc_count=0, subtask_passed=0, subtask_failed=0, subtask_error=0, subtask_not_validated=0, other_passed=0, other_error=0) %}
                                 {% set results_by_tc = {} %}
                                 {% if validator and validator.validation_results %}
                                   {% for r in validator.validation_results %}
@@ -1219,7 +1220,7 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                                     {% if has_result %}
                                       {% if has_result.passed %}
                                         {% set ns.subtask_passed = ns.subtask_passed + 1 %}
-                                      {% elif has_result.exit_status in ['ok', 'nonzero return', none] %}
+                                      {% elif has_result.status == 'failed' %}
                                         {% set ns.subtask_failed = ns.subtask_failed + 1 %}
                                       {% else %}
                                         {% set ns.subtask_error = ns.subtask_error + 1 %}
@@ -1231,6 +1232,8 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                                     {% set ns.other_tc_count = ns.other_tc_count + 1 %}
                                     {% if has_result and has_result.passed %}
                                       {% set ns.other_passed = ns.other_passed + 1 %}
+                                    {% elif has_result and has_result.status == 'error' %}
+                                      {% set ns.other_error = ns.other_error + 1 %}
                                     {% endif %}
                                   {% endif %}
                                 {% endfor %}
@@ -1268,7 +1271,8 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                                         {% endif %}
                                     </td>
                                     <td>
-                                        <div class="list-cell-wrapper validator-column" style="display: flex; align-items: center; gap: 6px;">
+                                      <div class="list-cell-wrapper is-block">
+                                        <div class="validator-column" style="display: flex; align-items: center; gap: 6px;">
                                         {% if admin.permission_all %}
                                         <input id="validator_file_{{ dataset.id }}_{{ subtask.idx }}" type="file" name="validator" style="display: none;" form="validator_form_{{ dataset.id }}_{{ subtask.idx }}" onchange="document.getElementById('validator_form_{{ dataset.id }}_{{ subtask.idx }}').submit();" />
                                         {% endif %}
@@ -1302,13 +1306,17 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                                           {% endif %}
                                         {% endif %}
                                         </div>
+                                        {% if validator and not validator_running %}
+                                          {% include "fragments/validator_rerun_buttons.html" %}
+                                        {% endif %}
+                                      </div>
                                     </td>
                                     <td>
                                         <div class="list-cell-wrapper" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;">
-                                        {% if validator and validator.id in running_validator_ids %}
+                                        {% if validator_running %}
                                           <span class="validator-status validator-running">Validating...</span>
                                         {% elif validator and validator.validation_results|length > 0 %}
-                                          <span style="font-weight: 500; color: var(--tp-text-primary);">{{ ns.subtask_tc_count }} tests:</span>
+                                          <span style="font-weight: 500; color: var(--tp-text-primary);">{{ ns.subtask_tc_count }} {{ 'test' if ns.subtask_tc_count == 1 else 'tests' }}:</span>
                                           {% if ns.subtask_passed > 0 %}
                                           <span class="tag has-text-success is-opaque-bg is-rounded has-text-weight-semibold">{{ ns.subtask_passed }} passed</span>
                                           {% endif %}
@@ -1316,7 +1324,7 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                                           <span class="tag has-text-danger is-opaque-bg is-rounded has-text-weight-semibold">{{ ns.subtask_failed }} failed</span>
                                           {% endif %}
                                           {% if ns.subtask_error > 0 %}
-                                          <span class="tag has-text-warning-25 is-opaque-bg is-rounded has-text-weight-semibold">{{ ns.subtask_error }} error</span>
+                                          <span class="tag has-text-warning-25 is-opaque-bg is-rounded has-text-weight-semibold">{{ ns.subtask_error }} {{ 'error' if ns.subtask_error == 1 else 'errors' }}</span>
                                           {% endif %}
                                           {% if ns.subtask_not_validated > 0 %}
                                           <span class="tag has-text-dark is-opaque-bg is-rounded has-text-weight-semibold">{{ ns.subtask_not_validated }} not validated</span>
@@ -1326,9 +1334,12 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                                         </div>
                                     </td>
                                     <td>
-                                        <div class="list-cell-wrapper" style="text-align: right; color: var(--tp-text-muted);">
+                                        <div class="list-cell-wrapper is-flex-wrap-wrap" style="gap: 6px; color: var(--tp-text-muted);">
                                         {% if validator and validator.validation_results|length > 0 %}
                                           {{ ns.other_passed }} / {{ ns.other_tc_count }}
+                                          {% if ns.other_error and not validator_running %}
+                                          <span class="tag has-text-warning-25 is-opaque-bg is-rounded has-text-weight-semibold">{{ ns.other_error }} {{ 'error' if ns.other_error == 1 else 'errors' }}</span>
+                                          {% endif %}
                                         {% elif validator %}
                                           -
                                         {% else %}

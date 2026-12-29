@@ -564,20 +564,36 @@ class ReorderSubtasksHandler(BaseHandler):
 
 
 class RerunSubtaskValidatorsHandler(BaseHandler):
-    """Rerun all subtask validators for a dataset.
-
-    This handler runs each validator individually using the same logic as
-    AddSubtaskValidatorHandler. Each validator is tracked separately and
-    can be cancelled independently.
-    """
+    """Rerun a dataset's validators or one validator on all tests or just errors."""
     @require_permission(BaseHandler.PERMISSION_ALL)
-    def post(self, dataset_id):
+    def post(self, dataset_id, validator_id=None, scope="all"):
         dataset_id = int(dataset_id)
         dataset = self.safe_get_item(Dataset, dataset_id)
-        task = dataset.task
-        fallback_page = self.url("task", task.id)
+        fallback_page = self.url("task", dataset.task_id)
+        testcases = dataset.testcases.values()
 
-        validators = list(dataset.subtask_validators.values())
+        if validator_id is None:
+            validators = dataset.subtask_validators.values()
+        else:
+            validator = self.safe_get_item(SubtaskValidator, validator_id)
+            if validator.dataset_id != dataset.id:
+                raise tornado.web.HTTPError(404)
+            validators = [validator]
+            if self.get_argument("return_to", None) == "details":
+                fallback_page = self.url(
+                    "dataset", dataset_id, "subtask", validator.subtask_index, "details")
+            if is_validator_running(validator.id):
+                self.redirect(fallback_page)
+                return
+            if scope == "errors":
+                error_ids = validator.error_testcase_ids
+                testcases = [tc for tc in testcases if tc.id in error_ids]
+                if not testcases:
+                    self.service.add_notification(
+                        make_datetime(), "No errors to retry",
+                        "This validator has no execution errors.")
+                    self.redirect(fallback_page)
+                    return
 
         if not validators:
             self.service.add_notification(
@@ -589,7 +605,7 @@ class RerunSubtaskValidatorsHandler(BaseHandler):
 
         # Collect testcase data once (shared by all validators)
         testcase_data = [{"id": tc.id, "input": tc.input, "output": tc.output}
-                         for tc in dataset.testcases.values()]
+                         for tc in testcases]
 
         # Run each validator that has an executable
         validators_started = 0
@@ -618,8 +634,8 @@ class RerunSubtaskValidatorsHandler(BaseHandler):
             return
 
         self.service.add_notification(
-            make_datetime(),
-            "Validation started",
-            "Running %d validators on %d testcases in background." % (
-                validators_started, len(testcase_data)))
+            make_datetime(), "Validation started",
+            "Running %d validator%s on %d testcase%s in the background." % (
+                validators_started, "" if validators_started == 1 else "s",
+                len(testcase_data), "" if len(testcase_data) == 1 else "s"))
         self.redirect(fallback_page)

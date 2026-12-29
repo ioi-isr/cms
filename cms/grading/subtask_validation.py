@@ -25,6 +25,7 @@ The handlers that use this logic are in cms/server/admin/handlers/.
 
 import errno
 import logging
+from collections import Counter
 
 import gevent
 from gevent.lock import RLock
@@ -303,7 +304,7 @@ def _run_validator(file_cacher, filename, executable_digest, testcase_data):
 
 
 def _store_validation_results(sql_session, validator, dataset, validation_results):
-    """Store validation results in the database, replacing any existing results.
+    """Replace results only for the testcases included in this run.
 
     Args:
         sql_session: SQLAlchemy session
@@ -315,16 +316,17 @@ def _store_validation_results(sql_session, validator, dataset, validation_result
     Returns:
         Tuple of (passed_count, failed_count, error_count)
     """
-    # Bulk delete existing results for this validator
+    testcase_ids = {r["testcase_id"] for r in validation_results}
     sql_session.query(SubtaskValidationResult).filter(
-        SubtaskValidationResult.validator_id == validator.id
+        SubtaskValidationResult.validator_id == validator.id,
+        SubtaskValidationResult.testcase_id.in_(testcase_ids),
     ).delete(synchronize_session=False)
     sql_session.flush()
 
-    testcase_ids = {r["testcase_id"] for r in validation_results}
     testcases_by_id = {tc.id: tc for tc in dataset.testcases.values()
                       if tc.id in testcase_ids}
 
+    counts = Counter()
     for result_data in validation_results:
         testcase = testcases_by_id.get(result_data["testcase_id"])
         if testcase is None:
@@ -338,21 +340,9 @@ def _store_validation_results(sql_session, validator, dataset, validation_result
             stderr=result_data["stderr"]
         )
         sql_session.add(result)
+        counts[result.status] += 1
 
-    passed_count = 0
-    failed_count = 0
-    error_count = 0
-    for r in validation_results:
-        exit_status = r.get("exit_status")
-        if r["passed"]:
-            passed_count += 1
-        elif exit_status in ("ok", "nonzero return"):
-            # Validator ran to completion but returned non-zero
-            failed_count += 1
-        else:
-            # Validator had an error (timeout, signal, sandbox error, None, etc.)
-            error_count += 1
-    return passed_count, failed_count, error_count
+    return counts["passed"], counts["failed"], counts["error"]
 
 
 def _clear_running_validation(validator_id):

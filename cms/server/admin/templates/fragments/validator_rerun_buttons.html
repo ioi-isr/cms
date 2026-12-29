@@ -1,0 +1,15 @@
+{% if admin.permission_all and validator.executable_digest %}
+  {% set rerun_url = url("dataset", dataset.id, "validator", validator.id, "rerun") %}
+  <button type="submit" form="rerun_validators_form_{{ dataset.id }}" formaction="{{ rerun_url }}/all"
+          class="button is-ghost is-small" title="Run this validator on all testcases in the dataset">
+    <svg class="icon is-small"><use href="#icon-refresh"/></svg>
+    <span>Rerun all</span>
+  </button>
+  {% set error_count = validator.error_testcase_ids|length %}
+  {% if error_count %}
+    <button type="submit" form="rerun_validators_form_{{ dataset.id }}" formaction="{{ rerun_url }}/errors"
+            class="button is-ghost is-small has-text-warning-25" title="Retry only execution errors, including those on additional testcases">
+      Retry errors ({{ error_count }})
+    </button>
+  {% endif %}
+{% endif %}

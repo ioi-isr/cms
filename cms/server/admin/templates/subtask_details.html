@@ -408,20 +408,7 @@ window.batchRemoveSubstring = function(datasetId, tableId, url, subtaskIndex) {
       </thead>
       <tbody>
         {% for tc_info in testcases %}
-        {% set status = 'none' %}
-        {% if validator %}
-          {% if tc_info.result %}
-            {% if tc_info.result.passed %}
-              {% set status = 'passed' %}
-            {% elif tc_info.result.exit_status in ['ok', 'nonzero return', none] %}
-              {% set status = 'failed' %}
-            {% else %}
-              {% set status = 'error' %}
-            {% endif %}
-          {% else %}
-            {% set status = 'not_validated' %}
-          {% endif %}
-        {% endif %}
+        {% set status = tc_info.result.status if tc_info.result else ('not_validated' if validator else 'none') %}
         <tr data-status="{{ status }}">
           {% if admin.permission_all %}
           <td><input type="checkbox" class="tc-select-checkbox" value="{{ tc_info.testcase.id }}" data-codename="{{ tc_info.codename }}" onchange="updateSelectAllState('{{ table_id }}')"></td>
@@ -436,9 +423,9 @@ window.batchRemoveSubstring = function(datasetId, tableId, url, subtaskIndex) {
           {% if validator %}
           <td>
             {% if tc_info.result %}
-              {% if tc_info.result.passed %}
+              {% if status == 'passed' %}
                 <span class="tag has-text-success is-opaque-bg is-rounded has-text-weight-semibold">Passed</span>
-              {% elif tc_info.result.exit_status in ['ok', 'nonzero return', none] %}
+              {% elif status == 'failed' %}
                 <span class="tag has-text-danger is-opaque-bg is-rounded has-text-weight-semibold">Failed</span>
               {% else %}
                 <span class="tag has-text-warning-25 is-opaque-bg is-rounded has-text-weight-semibold">Error ({{ tc_info.result.exit_status }})</span>
@@ -472,9 +459,10 @@ window.batchRemoveSubstring = function(datasetId, tableId, url, subtaskIndex) {
 {% block core %}
 <h1 class="title is-spaced"><a href="{{ url("task", task.id) }}">{{ task.title }} ({{ task.name }})</a> - Subtask {{ subtask_index }}{% if subtask_name %}: {{ subtask_name }}{% endif %} Tests</h1>
 
-{# Hidden form for XSRF token - used by JavaScript #}
-<form style="display: none;">
+{# The rerun buttons set the action. JavaScript also uses this XSRF token. #}
+<form id="rerun_validators_form_{{ dataset.id }}" method="POST" style="display: none;">
   {{ xsrf_form_html|safe }}
+  <input type="hidden" name="return_to" value="details">
 </form>
 
 <div class="card mb-5">
@@ -494,6 +482,11 @@ window.batchRemoveSubstring = function(datasetId, tableId, url, subtaskIndex) {
               <a href="javascript:void(0);" onclick='utils.show_file({{ validator.filename|tojson|forceescape }}, {{ url("file", validator.digest, validator.filename)|tojson|forceescape }})'>{{ validator.filename }}</a>
               {% if validator.executable_digest %}
                 <span class="tag has-text-success-on-scheme is-opaque-bg is-rounded ml-2">compiled</span>
+                {% if validator_running %}
+                  <span class="validator-status validator-running ml-2">Validating...</span>
+                {% else %}
+                  {% include "fragments/validator_rerun_buttons.html" %}
+                {% endif %}
               {% else %}
                 <span class="tag has-text-danger-on-scheme is-opaque-bg is-rounded ml-2">compilation failed</span>
               {% endif %}
