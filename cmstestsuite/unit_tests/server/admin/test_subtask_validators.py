@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
-from cms.db import Admin, SubtaskValidationResult, SubtaskValidator
+from cms.db import Admin, Session, SubtaskValidationResult, SubtaskValidator
 from cms.grading import subtask_validation
 from cms.server.admin.handlers import HANDLERS, subtask_validators
 from cms.server.admin.jinja2_toolbox import AWS_ENVIRONMENT
@@ -43,7 +43,8 @@ class TestSubtaskValidators(DatabaseMixin, unittest.TestCase):
         self.session.commit()
 
         app = WSGIApplication(HANDLERS)
-        app.service = Mock(jinja2_environment=AWS_ENVIRONMENT)
+        self.service = Mock(jinja2_environment=AWS_ENVIRONMENT)
+        app.service = self.service
         app.service.auth_handler.admin_id = self.admin.id
         self.client = Client(app, Response)
         self.path = f"/dataset/{self.dataset.id}/validator/{self.validator.id}/rerun"
@@ -117,3 +118,91 @@ class TestSubtaskValidators(DatabaseMixin, unittest.TestCase):
         self.session.commit()
         self.assertNotIn(b"/rerun/", self.client.get(self.details).data)
         self.assertEqual(self.client.post(self.path + "/errors").status_code, 403)
+
+    def test_retry_does_not_cancel_run_started_during_error_lookup(self):
+        cases = self.dataset.testcases
+        retry_ids = {cases["main3"].id, cases["other"].id}
+        active_run = gevent.spawn(gevent.sleep, 10)
+
+        def lookup_while_replacement_starts(validator):
+            subtask_validation._running_validations[validator.id] = active_run
+            return retry_ids
+
+        try:
+            with patch.object(
+                SubtaskValidator, "error_testcase_ids",
+                property(lookup_while_replacement_starts),
+            ), patch.object(subtask_validation, "_run_validator") as run:
+                response = self.client.post(self.path + "/errors")
+                self.assertEqual(response.status_code, 302)
+                gevent.sleep(0)
+                self.assertIs(
+                    subtask_validation._running_validations.get(self.validator.id),
+                    active_run,
+                )
+                self.assertFalse(active_run.dead)
+                run.assert_not_called()
+                self.service.add_notification.assert_not_called()
+        finally:
+            subtask_validation.cancel_validator(self.validator.id)
+            active_run.join(timeout=1)
+
+    def test_stale_executable_digest_does_not_publish_results(self):
+        cases = self.dataset.testcases
+        retry_ids = {cases["main3"].id, cases["other"].id}
+        old_digest = self.validator.executable_digest
+        new_digest = unique_digest()
+        service = Mock()
+        ran = gevent.event.Event()
+
+        def fake_run(*_args, **_kwargs):
+            ran.set()
+            return [
+                dict(testcase_id=i, passed=True, exit_status="ok", stderr=None)
+                for i in retry_ids
+            ]
+
+        lock_session = Session()
+        try:
+            locked = (
+                lock_session.query(SubtaskValidator)
+                .filter(SubtaskValidator.id == self.validator.id)
+                .with_for_update()
+                .one()
+            )
+            with patch.object(subtask_validation, "_run_validator", side_effect=fake_run):
+                started = subtask_validation.run_validator_in_background(
+                    service,
+                    Mock(),
+                    self.validator.id,
+                    self.dataset.id,
+                    self.validator.filename,
+                    old_digest,
+                    self.validator.subtask_index,
+                    [{"id": i, "input": "in", "output": "out"} for i in retry_ids],
+                    cancel_existing=False,
+                )
+                self.assertTrue(started)
+                greenlet = subtask_validation._running_validations[self.validator.id]
+                self.assertTrue(ran.wait(timeout=5))
+                # Let the worker reach and block on FOR UPDATE.
+                gevent.sleep(0.05)
+                self.assertFalse(greenlet.ready())
+
+                locked.executable_digest = new_digest
+                lock_session.query(SubtaskValidationResult).filter(
+                    SubtaskValidationResult.validator_id == locked.id
+                ).delete(synchronize_session=False)
+                lock_session.commit()
+
+                greenlet.join(timeout=5)
+                self.assertTrue(greenlet.ready())
+                self.assertEqual(greenlet.value, (0, 0, 0, None))
+        finally:
+            lock_session.close()
+            subtask_validation.cancel_validator(self.validator.id)
+
+        self.session.expire_all()
+        self.assertEqual(self.validator.executable_digest, new_digest)
+        self.assertEqual(self.validator.validation_results, [])
+        service.add_notification.assert_not_called()

@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import tornado.web
 
-from cms.db import Dataset, Session, SubtaskValidator
+from cms.db import Dataset, Session, SubtaskValidationResult, SubtaskValidator
 from cms.grading.tasktypes.util import compile_manager_bytes
 from cms.grading.languagemanager import filename_to_language
 from cms.grading.language import CompiledLanguage
@@ -152,7 +152,12 @@ class AddSubtaskValidatorHandler(BaseHandler):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
 
-        existing_validator = dataset.subtask_validators.get(subtask_index)
+        existing_validator = (
+            self.sql_session.query(SubtaskValidator)
+            .filter_by(dataset_id=dataset.id, subtask_index=subtask_index)
+            .with_for_update()
+            .one_or_none()
+        )
         if existing_validator is not None:
             # Cancel any running validation for this validator
             cancel_validator(existing_validator.id)
@@ -160,8 +165,9 @@ class AddSubtaskValidatorHandler(BaseHandler):
             existing_validator.filename = filename
             existing_validator.digest = source_digest
             existing_validator.executable_digest = executable_digest
-            for result in existing_validator.validation_results:
-                self.sql_session.delete(result)
+            self.sql_session.query(SubtaskValidationResult).filter(
+                SubtaskValidationResult.validator_id == existing_validator.id
+            ).delete(synchronize_session=False)
             validator = existing_validator
         else:
             validator = SubtaskValidator(
@@ -609,10 +615,10 @@ class RerunSubtaskValidatorsHandler(BaseHandler):
 
         # Run each validator that has an executable
         validators_started = 0
+        already_running = False
         for v in validators:
             if v.executable_digest is not None:
-                # Run validation in background (will cancel any existing run)
-                run_validator_in_background(
+                if run_validator_in_background(
                     self.service,
                     self.service.file_cacher,
                     v.id,
@@ -621,15 +627,19 @@ class RerunSubtaskValidatorsHandler(BaseHandler):
                     v.executable_digest,
                     v.subtask_index,
                     testcase_data,
-                    send_notification=True
-                )
-                validators_started += 1
+                    send_notification=True,
+                    cancel_existing=validator_id is None,
+                ):
+                    validators_started += 1
+                else:
+                    already_running = True
 
         if validators_started == 0:
-            self.service.add_notification(
-                make_datetime(),
-                "No validators to run",
-                "No validators have been compiled successfully.")
+            if not already_running:
+                self.service.add_notification(
+                    make_datetime(),
+                    "No validators to run",
+                    "No validators have been compiled successfully.")
             self.redirect(fallback_page)
             return
 
