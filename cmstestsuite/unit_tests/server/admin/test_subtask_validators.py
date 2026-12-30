@@ -206,3 +206,24 @@ class TestSubtaskValidators(DatabaseMixin, unittest.TestCase):
         self.assertEqual(self.validator.executable_digest, new_digest)
         self.assertEqual(self.validator.validation_results, [])
         service.add_notification.assert_not_called()
+
+    def test_replace_validator_with_invalid_filename_redirects_via_try_commit(self):
+        from io import BytesIO
+
+        self.service.file_cacher.put_file_content.side_effect = [
+            unique_digest(), unique_digest()
+        ]
+        with patch.object(
+            subtask_validators, "compile_manager_bytes",
+            return_value=(True, b"elf", None),
+        ), patch.object(subtask_validators, "run_validator_in_background") as start:
+            response = self.client.post(
+                f"/dataset/{self.dataset.id}/subtask/0/validator/add",
+                data={"validator": (BytesIO(b"int main(){}"), "validator copy.cpp")},
+            )
+            self.assertEqual(response.status_code, 302)
+            start.assert_not_called()
+
+        self.session.expire_all()
+        self.assertEqual(self.validator.filename, "check.cpp")
+        self.assertEqual(len(self.validator.validation_results), 4)

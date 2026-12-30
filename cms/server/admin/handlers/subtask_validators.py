@@ -162,12 +162,12 @@ class AddSubtaskValidatorHandler(BaseHandler):
             # Cancel any running validation for this validator
             cancel_validator(existing_validator.id)
 
-            existing_validator.filename = filename
-            existing_validator.digest = source_digest
-            existing_validator.executable_digest = executable_digest
             self.sql_session.query(SubtaskValidationResult).filter(
                 SubtaskValidationResult.validator_id == existing_validator.id
             ).delete(synchronize_session=False)
+            existing_validator.filename = filename
+            existing_validator.digest = source_digest
+            existing_validator.executable_digest = executable_digest
             validator = existing_validator
         else:
             validator = SubtaskValidator(
