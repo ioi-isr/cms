@@ -1306,7 +1306,7 @@ window.submitSubtaskNameEdit = function(editId, displayId, actionUrl) {
                                           {% endif %}
                                         {% endif %}
                                         </div>
-                                        {% if validator and not validator_running %}
+                                        {% if validator and not validator_running and validator.error_testcase_ids %}
                                           {% include "fragments/validator_rerun_buttons.html" %}
                                         {% endif %}
                                       </div>

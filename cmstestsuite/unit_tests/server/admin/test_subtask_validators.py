@@ -105,13 +105,15 @@ class TestSubtaskValidators(DatabaseMixin, unittest.TestCase):
 
     def test_controls_and_permissions(self):
         other_path = f"/dataset/{self.dataset.id}/validator/{self.other.id}/rerun"
-        for page in (f"/task/{self.dataset.task_id}", self.details):
+        other_details = f"/dataset/{self.dataset.id}/subtask/1/details"
+        for page, expected in [
+            (f"/task/{self.dataset.task_id}", {self.path + "/all", self.path + "/errors"}),
+            (self.details, {self.path + "/all", self.path + "/errors"}),
+            (other_details, {other_path + "/all"}),
+        ]:
             html = BeautifulSoup(self.client.get(page).data, "html.parser")
             buttons = html.select('button[formaction*="/rerun/"]')
             actions = {urljoin(page, b["formaction"]) for b in buttons}
-            expected = {self.path + "/all", self.path + "/errors"}
-            if page != self.details:
-                expected.add(other_path + "/all")
             self.assertEqual(actions, expected)
 
         self.admin.permission_all = False
