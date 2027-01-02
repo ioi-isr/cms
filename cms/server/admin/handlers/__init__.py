@@ -388,6 +388,7 @@ HANDLERS = [
     ),
     (r"/dataset/([0-9]+)/subtasks/reorder", ReorderSubtasksHandler),
     (r"/dataset/([0-9]+)/validators/rerun", RerunSubtaskValidatorsHandler),
+    (r"/dataset/([0-9]+)/validator/([0-9]+)/rerun/(all|errors)", RerunSubtaskValidatorsHandler),
     # Users/Teams
     (r"/users", UserListHandler),
     (r"/users/export", ExportUsersHandler),

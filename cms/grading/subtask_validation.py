@@ -25,6 +25,7 @@ The handlers that use this logic are in cms/server/admin/handlers/.
 
 import errno
 import logging
+from collections import Counter
 
 import gevent
 from gevent.lock import RLock
@@ -303,7 +304,7 @@ def _run_validator(file_cacher, filename, executable_digest, testcase_data):
 
 
 def _store_validation_results(sql_session, validator, dataset, validation_results):
-    """Store validation results in the database, replacing any existing results.
+    """Replace results only for the testcases included in this run.
 
     Args:
         sql_session: SQLAlchemy session
@@ -315,16 +316,17 @@ def _store_validation_results(sql_session, validator, dataset, validation_result
     Returns:
         Tuple of (passed_count, failed_count, error_count)
     """
-    # Bulk delete existing results for this validator
+    testcase_ids = {r["testcase_id"] for r in validation_results}
     sql_session.query(SubtaskValidationResult).filter(
-        SubtaskValidationResult.validator_id == validator.id
+        SubtaskValidationResult.validator_id == validator.id,
+        SubtaskValidationResult.testcase_id.in_(testcase_ids),
     ).delete(synchronize_session=False)
     sql_session.flush()
 
-    testcase_ids = {r["testcase_id"] for r in validation_results}
     testcases_by_id = {tc.id: tc for tc in dataset.testcases.values()
                       if tc.id in testcase_ids}
 
+    counts = Counter()
     for result_data in validation_results:
         testcase = testcases_by_id.get(result_data["testcase_id"])
         if testcase is None:
@@ -338,21 +340,9 @@ def _store_validation_results(sql_session, validator, dataset, validation_result
             stderr=result_data["stderr"]
         )
         sql_session.add(result)
+        counts[result.status] += 1
 
-    passed_count = 0
-    failed_count = 0
-    error_count = 0
-    for r in validation_results:
-        exit_status = r.get("exit_status")
-        if r["passed"]:
-            passed_count += 1
-        elif exit_status in ("ok", "nonzero return"):
-            # Validator ran to completion but returned non-zero
-            failed_count += 1
-        else:
-            # Validator had an error (timeout, signal, sandbox error, None, etc.)
-            error_count += 1
-    return passed_count, failed_count, error_count
+    return counts["passed"], counts["failed"], counts["error"]
 
 
 def _clear_running_validation(validator_id):
@@ -443,9 +433,17 @@ def _run_single_validator_task(service, file_cacher, validator_id, dataset_id,
 
     sql_session = Session()
     try:
-        validator = sql_session.query(SubtaskValidator).get(validator_id)
-        if validator is None:
+        validator = (
+            sql_session.query(SubtaskValidator)
+            .filter(SubtaskValidator.id == validator_id)
+            .with_for_update()
+            .one_or_none()
+        )
+        if validator is None or validator.executable_digest != executable_digest:
             _clear_running_validation(validator_id)
+            return (0, 0, 0, None)
+
+        if _check_if_cancelled(validator_id):
             return (0, 0, 0, None)
 
         dataset = sql_session.query(Dataset).get(dataset_id)
@@ -491,11 +489,13 @@ def _run_single_validator_task(service, file_cacher, validator_id, dataset_id,
 
 def run_validator_in_background(service, file_cacher, validator_id, dataset_id,
                                 filename, executable_digest, subtask_index,
-                                testcase_data, send_notification=True):
+                                testcase_data, send_notification=True,
+                                cancel_existing=True):
     """Start a validator running in the background.
 
-    If the validator is already running, it will be cancelled first and
-    a new run will be started.
+    When cancel_existing is True, any active run for this validator is cancelled
+    first and a new run is started. When False, an active run is left untouched
+    and False is returned.
 
     Args:
         service: The service object for notifications
@@ -507,11 +507,13 @@ def run_validator_in_background(service, file_cacher, validator_id, dataset_id,
         subtask_index: Index of the subtask being validated
         testcase_data: List of testcase dicts with id, input, output
         send_notification: Whether to send notifications (default True)
+        cancel_existing: Whether to cancel an already-running validation
+            for this validator (default True)
 
+    Returns:
+        True if a new background run was started, False if skipped because
+        a run was already active.
     """
-    # Cancel any existing run for this validator
-    cancel_validator(validator_id)
-
     # Build the (unstarted) greenlet up front so we can register it while
     # holding the lock, but start it through the pool *outside* the lock.
     #
@@ -537,11 +539,12 @@ def run_validator_in_background(service, file_cacher, validator_id, dataset_id,
         send_notification,
     )
 
-    # Register the greenlet atomically before starting it.
+    # Check/cancel and register the greenlet atomically before starting it.
     with _running_validations_lock:
-        # Double-check that no other greenlet started while we were waiting
+        if cancel_existing:
+            cancel_validator(validator_id)
         if validator_id in _running_validations:
-            return
+            return False
         _running_validations[validator_id] = greenlet
 
     # Start the greenlet through the pool *without* holding the lock, from a
@@ -553,3 +556,4 @@ def run_validator_in_background(service, file_cacher, validator_id, dataset_id,
     # because the lock is released before the wait, running validators can
     # deregister and free their slots, so the pool cannot deadlock.
     gevent.spawn(_validator_pool.start, greenlet)
+    return True

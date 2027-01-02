@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import tornado.web
 
-from cms.db import Dataset, Session, SubtaskValidator
+from cms.db import Dataset, Session, SubtaskValidationResult, SubtaskValidator
 from cms.grading.tasktypes.util import compile_manager_bytes
 from cms.grading.languagemanager import filename_to_language
 from cms.grading.language import CompiledLanguage
@@ -152,16 +152,22 @@ class AddSubtaskValidatorHandler(BaseHandler):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
 
-        existing_validator = dataset.subtask_validators.get(subtask_index)
+        existing_validator = (
+            self.sql_session.query(SubtaskValidator)
+            .filter_by(dataset_id=dataset.id, subtask_index=subtask_index)
+            .with_for_update()
+            .one_or_none()
+        )
         if existing_validator is not None:
             # Cancel any running validation for this validator
             cancel_validator(existing_validator.id)
 
+            self.sql_session.query(SubtaskValidationResult).filter(
+                SubtaskValidationResult.validator_id == existing_validator.id
+            ).delete(synchronize_session=False)
             existing_validator.filename = filename
             existing_validator.digest = source_digest
             existing_validator.executable_digest = executable_digest
-            for result in existing_validator.validation_results:
-                self.sql_session.delete(result)
             validator = existing_validator
         else:
             validator = SubtaskValidator(
@@ -564,20 +570,36 @@ class ReorderSubtasksHandler(BaseHandler):
 
 
 class RerunSubtaskValidatorsHandler(BaseHandler):
-    """Rerun all subtask validators for a dataset.
-
-    This handler runs each validator individually using the same logic as
-    AddSubtaskValidatorHandler. Each validator is tracked separately and
-    can be cancelled independently.
-    """
+    """Rerun a dataset's validators or one validator on all tests or just errors."""
     @require_permission(BaseHandler.PERMISSION_ALL)
-    def post(self, dataset_id):
+    def post(self, dataset_id, validator_id=None, scope="all"):
         dataset_id = int(dataset_id)
         dataset = self.safe_get_item(Dataset, dataset_id)
-        task = dataset.task
-        fallback_page = self.url("task", task.id)
+        fallback_page = self.url("task", dataset.task_id)
+        testcases = dataset.testcases.values()
 
-        validators = list(dataset.subtask_validators.values())
+        if validator_id is None:
+            validators = dataset.subtask_validators.values()
+        else:
+            validator = self.safe_get_item(SubtaskValidator, validator_id)
+            if validator.dataset_id != dataset.id:
+                raise tornado.web.HTTPError(404)
+            validators = [validator]
+            if self.get_argument("return_to", None) == "details":
+                fallback_page = self.url(
+                    "dataset", dataset_id, "subtask", validator.subtask_index, "details")
+            if is_validator_running(validator.id):
+                self.redirect(fallback_page)
+                return
+            if scope == "errors":
+                error_ids = validator.error_testcase_ids
+                testcases = [tc for tc in testcases if tc.id in error_ids]
+                if not testcases:
+                    self.service.add_notification(
+                        make_datetime(), "No errors to retry",
+                        "This validator has no execution errors.")
+                    self.redirect(fallback_page)
+                    return
 
         if not validators:
             self.service.add_notification(
@@ -589,14 +611,14 @@ class RerunSubtaskValidatorsHandler(BaseHandler):
 
         # Collect testcase data once (shared by all validators)
         testcase_data = [{"id": tc.id, "input": tc.input, "output": tc.output}
-                         for tc in dataset.testcases.values()]
+                         for tc in testcases]
 
         # Run each validator that has an executable
         validators_started = 0
+        already_running = False
         for v in validators:
             if v.executable_digest is not None:
-                # Run validation in background (will cancel any existing run)
-                run_validator_in_background(
+                if run_validator_in_background(
                     self.service,
                     self.service.file_cacher,
                     v.id,
@@ -605,21 +627,25 @@ class RerunSubtaskValidatorsHandler(BaseHandler):
                     v.executable_digest,
                     v.subtask_index,
                     testcase_data,
-                    send_notification=True
-                )
-                validators_started += 1
+                    send_notification=True,
+                    cancel_existing=validator_id is None,
+                ):
+                    validators_started += 1
+                else:
+                    already_running = True
 
         if validators_started == 0:
-            self.service.add_notification(
-                make_datetime(),
-                "No validators to run",
-                "No validators have been compiled successfully.")
+            if not already_running:
+                self.service.add_notification(
+                    make_datetime(),
+                    "No validators to run",
+                    "No validators have been compiled successfully.")
             self.redirect(fallback_page)
             return
 
         self.service.add_notification(
-            make_datetime(),
-            "Validation started",
-            "Running %d validators on %d testcases in background." % (
-                validators_started, len(testcase_data)))
+            make_datetime(), "Validation started",
+            "Running %d validator%s on %d testcase%s in the background." % (
+                validators_started, "" if validators_started == 1 else "s",
+                len(testcase_data), "" if len(testcase_data) == 1 else "s"))
         self.redirect(fallback_page)

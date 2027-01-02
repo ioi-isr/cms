@@ -968,6 +968,10 @@ class SubtaskValidator(Base):
         passive_deletes=True,
         back_populates="validator")
 
+    @property
+    def error_testcase_ids(self) -> set[int]:
+        return {r.testcase_id for r in self.validation_results if r.status == "error"}
+
 
 class SubtaskValidationResult(Base):
     """Class to store the result of validating a testcase with a subtask validator.
@@ -1025,3 +1029,12 @@ class SubtaskValidationResult(Base):
     stderr: str | None = Column(
         Unicode,
         nullable=True)
+
+    @property
+    def status(self) -> str:
+        """Distinguish a rejected testcase from a validator execution error."""
+        if self.passed:
+            return "passed"
+        if self.exit_status in ("ok", "nonzero return", None):
+            return "failed"
+        return "error"
